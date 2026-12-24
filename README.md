@@ -15,7 +15,9 @@ Rewind live Twitch streams, replay missed moments, and save MP4 clips locally wi
 ## Settings
 
 <p align="center">
-  <img src="docs/settings-popup.png" width="360" alt="Extension settings popup" />
+  <img src="docs/settings-popup.png" width="360" alt="Extension settings popup (top)" />
+  &nbsp;&nbsp;
+  <img src="docs/settings-bottom.png" width="360" alt="Extension settings popup (bottom)" />
 </p>
 
 ## Controls

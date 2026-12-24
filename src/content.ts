@@ -1,0 +1,753 @@
+import { ClipRender } from './clip'
+import { controlSelector, createClipButton } from './clip-button'
+import css from './ui.css?inline'
+import playerCss from './player.css?inline'
+import { Capture, findPlayer, playerSelector } from './capture'
+import {
+  actions,
+  bound,
+  channelAt,
+  clock,
+  extensionName,
+  message,
+  prefs,
+  request,
+  size,
+  type Result,
+} from './shared'
+import { btn, esc, icon, keyName } from './ui'
+import { Playback } from './playback'
+import {
+  adjust,
+  selectAt,
+  stamp,
+  minLength,
+  openView,
+  fraction,
+  timeOnView,
+  pan,
+  reveal,
+  type Handle,
+  type Selection,
+  type Viewport,
+} from './range'
+
+const lifetime = new AbortController()
+const capture = new Capture(lifetime.signal)
+const host = document.createElement('div')
+host.id = 'twr-instant-replay'
+const shadow = host.attachShadow({ mode: 'closed' })
+shadow.innerHTML = `<style>${css}${playerCss}</style>
+<div class="dock" hidden>
+  <div class="transport">
+    <div class="listen">
+      <div class="volume">${btn('mute', 'Mute', 'volume')}
+        <input type="range" min="0" max="100" step="1" aria-label="Volume">
+      </div>
+      <select aria-label="Playback speed" title="Playback speed">${[1, 1.25, 1.5, 2, 5, 10].map((n) => `<option value="${n}">${n}×</option>`).join('')}</select>
+    </div>
+    <div class="stepper">
+      ${btn('back', 'Rewind')}${btn('play', 'Play or pause', 'pause')}${btn('forward', 'Forward')}
+    </div>
+    <div class="position">
+      <span id="looping" hidden></span><span id="elapsed"></span>
+      <button data-cmd="live"><i></i>Live</button>
+    </div>
+  </div>
+  <div class="editor" hidden>
+    <div class="timeline">
+    <button class="pan older" aria-label="Show earlier video" title="Show earlier video" hidden>${icon('down')}</button>
+    <div class="track" aria-label="Clip timeline">
+      <div class="strip"></div><div class="future" hidden></div>
+      <div class="selection" data-handle="move" title="Drag to move the clip, click to seek">
+        <button class="grip left" data-handle="from" role="slider" aria-label="Clip start" title="Drag clip start"></button>
+        <button class="grip right" data-handle="to" role="slider" aria-label="Clip end" title="Drag clip end"></button>
+      </div>
+      <div class="marker"></div>
+      <div class="needle"><span role="slider" aria-label="Playback position" tabindex="0" data-handle="seek"></span></div>
+      <output hidden></output>
+    </div>
+    <button class="pan newer" aria-label="Show newer video" title="Show newer video" hidden>${icon('down')}</button>
+    </div>
+    <div class="foot">
+      <div class="times"><span id="point"></span><span id="span"></span></div>
+      <div class="finish"><button data-cmd="cancel">Cancel</button>
+      <button class="primary" data-cmd="export">Save clip…</button></div>
+    </div>
+  </div>
+</div>
+<div class="toast" role="status" hidden></div>`
+const get = <T extends HTMLElement = HTMLElement>(s: string) => shadow.querySelector<T>(s)!
+const dock = get('.dock'),
+  toast = get('.toast'),
+  editor = get('.editor')
+const track = get('.track'),
+  strip = get('.selection'),
+  needle = get('.needle'),
+  marker = get('.marker'),
+  tip = get('output')
+const rate = get<HTMLSelectElement>('.listen select')
+const volume = get<HTMLInputElement>('.volume input')
+const older = get<HTMLButtonElement>('.older'),
+  newer = get<HTMLButtonElement>('.newer'),
+  future = get('.future')
+const leftHandle = get('.grip.left'),
+  rightHandle = get('.grip.right'),
+  playhead = get('.needle span'),
+  elapsedTime = get('#elapsed'),
+  clipPoint = get('#point'),
+  span = get('#span')
+const cmd = (id: string) => get<HTMLButtonElement>('[data-cmd="' + id + '"]')
+const saveButton = cmd('export'),
+  liveButton = cmd('live')
+const player = new Playback(capture, dock, paint, notice)
+const clipButton = createClipButton(() => void action('clip'))
+const transport = get('.transport')
+let mounted: Element | undefined,
+  ready = false
+let toastTimer = 0,
+  frame = 0,
+  exporting = false
+let lastChannel = '',
+  switchSrc = '',
+  lastSourceCheck = 0
+let selection: Selection | undefined
+let view: Viewport
+type Drag = {
+  id: number
+  part: Handle
+  x: number
+  cursor: number
+  left: number
+  initial: Selection
+  moved: boolean
+}
+let drag: Drag | undefined
+
+function notice(title: string, detail = '', downloadId?: number) {
+  const saved = downloadId !== undefined
+  if (!capture.p.notify && saved) return
+  toast.hidden = false
+  toast.innerHTML = `<b>${saved ? icon('check') : ''}${esc(title)}</b><p>${esc(detail)}</p>
+    <div class="tools">${saved ? '<button data-cmd="folder">Open folder</button>' : ''}<button data-cmd="dismiss">Dismiss</button></div>`
+  toast.onclick = async (e) => {
+    const a = (e.target as HTMLElement).closest('button')?.dataset.cmd
+    if (!a) return
+    toast.hidden = true
+    if (a === 'folder' && saved)
+      try {
+        await request('folder', { id: downloadId })
+      } catch (e) {
+        notice(message(e))
+      }
+  }
+  clearTimeout(toastTimer)
+  toastTimer = window.setTimeout(() => (toast.hidden = true), 6000)
+}
+function status() {
+  return capture.status(player.position)
+}
+const rendered = new ClipRender()
+let previewId = 0,
+  loopTimer = 0,
+  loopBusy = false,
+  loopWanted = false,
+  ffzPreview = false
+let nextLoop: Result | undefined
+let boundaryTimer = 0
+let switching = false
+// Keep the current video playing through edits. The replacement MP4 only
+// takes over at the new out point, or when the old file runs out of frames.
+async function checkBoundary() {
+  if (!selection || !nextLoop || switching || player.paused || drag?.moved) return
+  const pos = player.position ?? capture.edge()
+  const ended = player.video?.ended
+  if (pos < selection.to && !ended) return
+  const data = nextLoop
+  const id = previewId
+  switching = true
+  try {
+    if (pos < selection.from) {
+      await player.seek(pos, false)
+      return
+    }
+    const offset = pos < selection.to ? pos - selection.from : 0
+    await player.loop(data, offset)
+    if (id === previewId) {
+      nextLoop = undefined
+      clearInterval(boundaryTimer)
+      paint()
+    }
+  } catch (e) {
+    if (id === previewId) {
+      stopPreviewRequest()
+      notice(message(e))
+    }
+  } finally {
+    switching = false
+  }
+}
+function stopPreviewRequest() {
+  clearInterval(boundaryTimer)
+  nextLoop = undefined
+  player.cancelPendingLoop()
+  previewId++
+  clearTimeout(loopTimer)
+  loopWanted = false
+}
+async function playRange() {
+  if (loopBusy || !selection) return
+  loopBusy = true
+  paint()
+  try {
+    while (loopWanted && selection) {
+      loopWanted = false
+      const id = previewId
+      const { from, to }: Selection = selection
+      try {
+        const cut = capture.stats.qualityChanges?.find((t) => t > from + 0.001 && t < to - 0.001)
+        if (cut !== undefined)
+          throw Error(
+            'Quality changed at ' + stamp(cut - view.origin) + '. Keep both handles on the same side.',
+          )
+        const data = await rendered.get(capture, { from, to })
+        if (id !== previewId || selection?.from !== from || selection?.to !== to) continue
+        toast.hidden = true
+        ffzPreview = !!data.processed
+        if (data.audioWarning) notice(data.audioWarning)
+        nextLoop = data
+        boundaryTimer = window.setInterval(checkBoundary, 16)
+        void checkBoundary()
+      } catch (e) {
+        if (id === previewId) {
+          if (player.looping) player.live()
+          notice(message(e))
+        }
+      }
+    }
+  } finally {
+    loopBusy = false
+    paint()
+  }
+}
+function loopRange(delay = 0) {
+  stopPreviewRequest()
+  player.releaseLoop()
+  wanted = undefined
+  loopTimer = window.setTimeout(() => {
+    loopWanted = true
+    void playRange()
+  }, delay)
+}
+function openEditor() {
+  if (selection) return
+  const s = status()
+  if (s.end - s.start < minLength) throw Error('Waiting for video…')
+  selection = selectAt(s.start, s.end, s.position, s.qualityChanges)
+  view = openView(s.start, s.end, selection.marker)
+  capture.holdForClip(s.start)
+  editor.hidden = false
+  toast.hidden = true
+  animate()
+}
+function closeEditor() {
+  if (!selection) return
+  stopPreviewRequest()
+  rendered.clear()
+  wanted = undefined
+  drag = selection = undefined
+  capture.holdForClip()
+  editor.hidden = true
+  tip.hidden = true
+  cancelAnimationFrame(frame)
+  paint()
+}
+const textAt = (s: string) => document.querySelector(s)?.textContent?.trim() || ''
+async function saveClip() {
+  if (!selection || exporting) return
+  const selected = selection
+  const { from, to } = selected
+  const s = status()
+  if (from < s.start - 0.04 || to > s.end + 0.04 || to - from < minLength - 0.001)
+    throw Error('Move the range inside the available video.')
+  const meta = {
+    channel: s.channel,
+    title: textAt('[data-a-target="stream-title"]') || document.title,
+    category: textAt('[data-a-target="stream-game-link"],[data-a-target="stream-game-name"]'),
+  }
+  const recorded = Date.now() - Math.max(0, s.end - to) * 1000
+  exporting = true
+  paint()
+  try {
+    const result = await rendered.get(capture, { from, to })
+    const downloadId: number = await request('export', {
+      meta,
+      recorded,
+      quality: result.quality,
+      blob: result.blob,
+    })
+    if (selection === selected) {
+      closeEditor()
+      player.live()
+    }
+    notice(
+      'Clip saved',
+      `${meta.channel} · ${stamp(result.end - result.start)} · ${result.quality} · ${size(result.blob.size)}${result.audio ? '' : ' · No audio'}${result.gaps ? ' · Gap skipped' : ''}${result.processed ? ' · FFZ audio' : result.audioWarning ? ' · ' + result.audioWarning : ''}`,
+      downloadId,
+    )
+  } finally {
+    exporting = false
+    paint()
+  }
+}
+async function action(a: string) {
+  try {
+    const s = status()
+    switch (a) {
+      case 'toggle':
+        capture.toggle()
+        scan()
+        break
+      case 'back':
+      case 'forward':
+        const target = s.position + (a === 'back' ? -1 : 1) * capture.p.step
+        if (!selection || target < selection.from || target >= selection.to) stopPreviewRequest()
+        await player.seek(target)
+        if (selection) reveal(view, player.position ?? s.end, s.start, s.end)
+        break
+      case 'live':
+        stopPreviewRequest()
+        player.live()
+        if (selection) reveal(view, s.end, s.start, s.end)
+        break
+      case 'clip':
+        openEditor()
+        break
+      case 'cancel':
+        closeEditor()
+        player.live()
+        break
+      case 'mute':
+        player.toggleMute()
+        break
+      case 'play':
+        await player.toggle()
+        break
+      case 'export':
+        await saveClip()
+        break
+    }
+    paint()
+    return { message: '' }
+  } catch (e) {
+    notice(message(e))
+    return { message: message(e) }
+  }
+}
+dock.addEventListener('click', (e) => {
+  e.stopPropagation()
+  const a = (e.target as HTMLElement).closest('button')?.dataset.cmd
+  if (a) void action(a)
+})
+dock.addEventListener('dblclick', (e) => e.stopPropagation())
+rate.onchange = () => player.setRate(Number(rate.value))
+function paintVolume() {
+  const percent = Math.round(player.volume * 100)
+  const label = percent + '%'
+  if (volume.getAttribute('aria-valuetext') === label) return
+  volume.value = String(percent)
+  volume.title = 'Volume · ' + label
+  volume.setAttribute('aria-valuetext', label)
+  volume.style.setProperty('--level', label)
+  displayButton('mute', percent ? 'volume' : 'muted', percent ? 'Mute' : 'Unmute')
+  cmd('mute').setAttribute('aria-pressed', String(!percent))
+}
+volume.oninput = () => {
+  player.setVolume(volume.valueAsNumber / 100)
+  paintVolume()
+}
+volume.onkeydown = (event) => event.stopPropagation()
+function displayButton(id: string, glyph: string, title: string) {
+  const b = cmd(id)
+  if (b.dataset.icon !== glyph) {
+    b.dataset.icon = glyph
+    b.innerHTML = icon(glyph)
+  }
+  b.title = title
+  b.setAttribute('aria-label', title)
+}
+function paint() {
+  if (!mounted) return
+  const s = status(),
+    editing = !!selection
+  dock.hidden = !editing && !s.replay
+  dock.classList.toggle('editing', editing)
+  if (editing || !capture.p.controls) clipButton.place()
+  else clipButton.place(mounted, s.replay ? transport : undefined)
+  clipButton.button.disabled = s.end - s.start < minLength
+  clipButton.button.title = `${extensionName} · Clip · ${clock(s.end - s.start)} available${s.limited ? ' · Limited by memory protection' : ''}${capture.p.keys.clip ? ' · ' + capture.p.keys.clip : ''}`
+  if (!s.replay && !editing) return
+  cmd('back').title = 'Back ' + capture.p.step + ' seconds'
+  cmd('forward').title = 'Forward ' + capture.p.step + ' seconds'
+  cmd('forward').disabled = liveButton.disabled = !s.replay
+  displayButton('play', player.paused ? 'play' : 'pause', player.paused ? 'Play' : 'Pause')
+  paintVolume()
+  const preparing = editing && loopBusy
+  get('#looping').hidden = !preparing && !player.looping && !nextLoop
+  get('#looping').textContent = preparing ? 'Preparing…' : ffzPreview ? '↻ Loop · FFZ' : '↻ Loop'
+  rate.disabled = !s.replay
+  rate.value = String(player.rate)
+  if (editing) draw()
+  else elapsedTime.textContent = '−' + clock(Math.max(0, s.end - s.position))
+}
+function scrollByTime(seconds: number, room = false) {
+  if (!selection || drag) return
+  const s = status()
+  pan(view, view.left + seconds, s.start, s.end, room)
+  tip.hidden = true
+  draw()
+}
+older.onclick = () => scrollByTime(-view.span * 0.75)
+newer.onclick = () => scrollByTime(view.span * 0.75, true)
+track.addEventListener(
+  'wheel',
+  (event) => {
+    if (!selection || drag || event.ctrlKey || event.metaKey) return
+    const dx = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
+    if (!dx || (older.hidden && newer.hidden)) return
+    event.preventDefault()
+    event.stopPropagation()
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? track.clientWidth : 1
+    scrollByTime((dx * unit * view.span) / track.clientWidth)
+  },
+  { passive: false },
+)
+let lastDraw = 0
+function animate(now = performance.now()) {
+  if (!selection) return
+  if (now - lastDraw >= 1000 / 30) {
+    if (drag?.moved) {
+      // Keep selecting beyond an edge even if the mouse is held still.
+      const rect = track.getBoundingClientRect()
+      const edge =
+        bound((drag.cursor - rect.right + 10) / 30, 0, 1) - bound((rect.left + 10 - drag.cursor) / 30, 0, 1)
+      if (edge && Math.sign(edge) === Math.sign(drag.cursor - drag.x)) {
+        const s = status()
+        const old = view.left
+        const distance = edge * Math.min(20, view.span * 0.45) * Math.min(0.08, (now - lastDraw) / 1000)
+        const limit = edge > 0 ? Math.max(old, s.end - view.span) : old
+        view.left = bound(old + distance, s.start, limit)
+        if (old !== view.left || (edge > 0 && drag.part !== 'seek')) updateDrag(drag)
+      }
+    }
+    draw()
+    lastDraw = now
+  }
+  frame = requestAnimationFrame(animate)
+}
+function draw() {
+  const clip = selection
+  if (!clip) return
+  const { start, end, position: pos, replay } = status()
+  view.left = Math.max(view.left, start)
+  const right = view.left + view.span
+  const { origin, left } = view
+  const percent = (v: number) => 100 * fraction(view, v) + '%'
+  const within = (t: number) => t >= left && t <= right
+  const expired = clip.from < start - 0.04 || clip.to > end + 0.04 || clip.to - clip.from < minLength - 0.001
+  // Only pan on user input or when the oldest retained frame is discarded.
+  // Move the live fill and the playhead independently of the range.
+  older.hidden = left <= start + 0.001
+  newer.hidden = end <= right + 0.001
+  liveButton.disabled = !replay && newer.hidden
+  future.hidden = end >= right
+  future.style.left = percent(end)
+  strip.hidden = clip.from > right || (clip.to < left && !(expired && older.hidden))
+  strip.style.left = percent(clip.from)
+  strip.style.right = 100 * (1 - fraction(view, clip.to)) + '%'
+  leftHandle.hidden = clip.from < left && !older.hidden
+  rightHandle.hidden = clip.to > right
+  needle.hidden = !within(pos)
+  needle.style.left = percent(pos)
+  marker.hidden = !within(clip.marker)
+  marker.style.left = percent(clip.marker)
+  const elapsed = stamp(pos - origin) + ' / ' + stamp(end - origin)
+  if (elapsedTime.textContent !== elapsed) elapsedTime.textContent = elapsed
+  const point = clip.marker < start ? 'Clip point expired' : 'Clip point ' + stamp(clip.marker - origin)
+  const times = expired
+    ? 'Range expired · move to adjust'
+    : stamp(clip.from - origin) + ' – ' + stamp(clip.to - origin)
+  if (clipPoint.textContent !== point) clipPoint.textContent = point
+  if (span.textContent !== times) span.textContent = times
+  const label = exporting ? 'Saving…' : 'Save clip · ' + stamp(clip.to - clip.from)
+  if (saveButton.textContent !== label) saveButton.textContent = label
+  saveButton.disabled = expired || exporting || !!drag
+  const max = (end - origin).toFixed(1)
+  for (const [el, t] of [
+    [leftHandle, clip.from],
+    [rightHandle, clip.to],
+    [playhead, pos],
+  ] as const) {
+    const v = stamp(t - origin)
+    if (el.getAttribute('aria-valuetext') !== v || el.getAttribute('aria-valuemax') !== max) {
+      el.setAttribute('aria-valuemin', (start - origin).toFixed(1))
+      el.setAttribute('aria-valuemax', max)
+      el.setAttribute('aria-valuenow', (bound(t, start, end) - origin).toFixed(1))
+      el.setAttribute('aria-valuetext', v)
+    }
+  }
+}
+
+function timeAt(x: number) {
+  const rect = track.getBoundingClientRect(),
+    { start, end } = status()
+  return timeOnView(view, (x - rect.left) / rect.width, start, end)
+}
+function hint(t: number) {
+  tip.hidden = false
+  tip.style.left = bound(fraction(view, t), 0.05, 0.95) * 100 + '%'
+  tip.textContent = stamp(t - view.origin)
+}
+let wanted: number | undefined,
+  previewing = false
+async function preview(t: number) {
+  if (!selection || t < selection.from || t >= selection.to) stopPreviewRequest()
+  wanted = t
+  if (previewing) return
+  previewing = true
+  try {
+    while (wanted != null && selection) {
+      const at = wanted
+      wanted = undefined
+      await player.seek(at)
+    }
+  } catch (e) {
+    notice(message(e))
+  } finally {
+    previewing = false
+  }
+}
+track.onpointerdown = (e) => {
+  if (!selection || e.button !== 0 || exporting || drag) return
+  e.preventDefault()
+  e.stopPropagation()
+  const part = ((e.target as HTMLElement).closest<HTMLElement>('[data-handle]')?.dataset.handle ||
+    'seek') as Handle
+  if (part === 'from' || part === 'to')
+    (part === 'from' ? leftHandle : rightHandle).focus({ preventScroll: true })
+  drag = {
+    id: e.pointerId,
+    part,
+    x: e.clientX,
+    cursor: e.clientX,
+    left: view.left,
+    initial: { ...selection },
+    moved: false,
+  }
+  track.setPointerCapture(e.pointerId)
+}
+track.onpointermove = (e) => {
+  if (!selection) return
+  if (!drag) {
+    hint(timeAt(e.clientX))
+    return
+  }
+  const d = drag
+  if (e.pointerId !== d.id) return
+  if (!d.moved && Math.abs(e.clientX - d.x) < 3) return
+  if (!d.moved && d.part !== 'seek') {
+    stopPreviewRequest()
+    player.releaseLoop()
+  }
+  d.moved = true
+  d.cursor = e.clientX
+  updateDrag(d)
+  draw()
+}
+function updateDrag(d: Drag) {
+  if (!selection) return
+  if (d.part === 'seek') {
+    const t = timeAt(d.cursor)
+    hint(t)
+    void preview(t)
+    return
+  }
+  const { start, end } = status()
+  const delta = ((d.cursor - d.x) * view.span) / track.getBoundingClientRect().width + view.left - d.left
+  const change = adjust(d.initial, d.part, delta, start, end)
+  Object.assign(selection, change)
+  hint(d.part === 'to' ? change.to : change.from)
+}
+track.onpointerup = (e) => {
+  if (!drag || drag.id !== e.pointerId || !selection) return
+  const { moved, part } = drag,
+    t = timeAt(e.clientX)
+  drag = undefined
+  tip.hidden = true
+  if (moved && part !== 'seek') loopRange()
+  else if (!moved && (part === 'move' || part === 'seek')) void preview(t)
+  draw()
+}
+track.onlostpointercapture = () => {
+  drag = undefined
+  tip.hidden = true
+}
+track.onpointerleave = () => {
+  if (!drag) tip.hidden = true
+}
+track.onkeydown = (e) => {
+  if (!selection || exporting || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return
+  const part = (e.target as HTMLElement).dataset.handle as Handle
+  if (!part) return
+  e.preventDefault()
+  e.stopPropagation()
+  const { start, end } = status()
+  const delta = (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 1 : 0.1)
+  if (part === 'seek') {
+    const t = bound((player.position ?? end) + delta, start, end)
+    reveal(view, t, start, end)
+    void preview(t)
+  } else {
+    Object.assign(selection, adjust(selection, part, delta, start, end))
+    reveal(view, part === 'from' ? selection.from : selection.to, start, end)
+    loopRange(120)
+  }
+  draw()
+}
+let warnedAboutMemory = false
+function scan() {
+  if (!ready) return
+  const channel = channelAt(location.href)
+  if (channel !== lastChannel) {
+    switchSrc = lastChannel && channel ? capture.video?.currentSrc || '' : ''
+    warnedAboutMemory = false
+    lastChannel = channel
+    lastSourceCheck = Date.now()
+    closeEditor()
+    player.live()
+    toast.hidden = true
+  }
+  const video = channel ? findPlayer() : undefined
+  const root = video?.closest(playerSelector) ?? video?.parentElement ?? undefined
+  if (root !== mounted || (root && !host.isConnected)) {
+    mounted = root
+    if (root) root.append(host)
+    else {
+      clipButton.place()
+      host.remove()
+    }
+  }
+  if (switchSrc && (switchSrc !== video?.currentSrc || Date.now() - lastSourceCheck > 5000)) switchSrc = ''
+  capture.tick(channel, switchSrc ? undefined : video)
+  if ((player.video || selection) && (!capture.active || !capture.stats.end)) {
+    closeEditor()
+    player.live()
+  }
+  if (!capture.stats.limited) warnedAboutMemory = false
+  else if (!warnedAboutMemory && mounted && !document.hidden && toast.hidden) {
+    warnedAboutMemory = true
+    notice(
+      'Rewind history shortened',
+      'Memory protection removed older footage. Your settings are unchanged.',
+    )
+  }
+  if (player.video) player.syncAudio()
+  paint()
+}
+let queued = false
+const schedule = () => {
+  if (!queued) {
+    queued = true
+    window.setTimeout(() => {
+      queued = false
+      scan()
+    }, 150)
+  }
+}
+const observer = new MutationObserver((list) => {
+  if (
+    list.some((m) =>
+      [...m.addedNodes, ...m.removedNodes].some(
+        (node) =>
+          node instanceof Element &&
+          (node.matches('video,[data-a-target*="ad-"],[data-test-selector*="ad-"]') ||
+            node.querySelector('video') ||
+            (mounted?.contains(m.target) &&
+              (node.matches(controlSelector) || node.querySelector(controlSelector)))),
+      ),
+    )
+  )
+    schedule()
+})
+const ticker = setInterval(() => {
+  if (!chrome.runtime?.id) {
+    // A tab can outlive the extension that injected its controls.
+    ready = false
+    clearInterval(ticker)
+    clearTimeout(toastTimer)
+    observer.disconnect()
+    lifetime.abort()
+    mounted = undefined
+    closeEditor()
+    player.live()
+    clipButton.place()
+    host.remove()
+    return
+  }
+  scan()
+}, 1000)
+const listener = { capture: true, signal: lifetime.signal }
+document.addEventListener('playing', scan, listener)
+document.addEventListener('loadedmetadata', scan, listener)
+window.addEventListener('popstate', schedule, { signal: lifetime.signal })
+window.addEventListener(
+  'keydown',
+  (e) => {
+    if (
+      !e.isTrusted ||
+      !capture.channel ||
+      e.defaultPrevented ||
+      e.isComposing ||
+      (e.target as Element)?.closest?.('textarea,input,select,[contenteditable],[role=textbox]')
+    )
+      return
+    if (e.key === 'Escape' && selection) {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      void action('cancel')
+      return
+    }
+    const k = keyName(e),
+      a = actions.find((a) => k && capture.p.keys[a] === k)
+    if (!a) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    if (!e.repeat || a === 'back' || a === 'forward') void action(a)
+  },
+  listener,
+)
+chrome.runtime.onMessage.addListener((m, _sender, respond) => {
+  if (m.op === 'status') {
+    respond(status())
+    return
+  }
+  if (m.op === 'action') {
+    void action(m.command).then(respond)
+    return true
+  }
+})
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.settings)
+    void prefs().then((p) => {
+      const updateLoop = (loopBusy || !!nextLoop || player.looping) && capture.p.ffz !== p.ffz
+      capture.configure(p)
+      if (updateLoop && selection) loopRange()
+      scan()
+    })
+})
+void prefs().then((p) => {
+  capture.configure(p)
+  ready = true
+  observer.observe(document, { childList: true, subtree: true })
+  scan()
+})

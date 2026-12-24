@@ -1,0 +1,467 @@
+:host {
+  position: absolute;
+  inset: 0;
+  z-index: 80;
+  display: block;
+  pointer-events: none;
+  container-type: inline-size;
+  --accent: #9147ff;
+}
+.replay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: black;
+  object-fit: contain;
+  pointer-events: auto;
+}
+.replay.pending {
+  opacity: 0;
+  pointer-events: none;
+}
+.dock,
+.toast {
+  pointer-events: auto;
+}
+.dock {
+  position: absolute;
+  bottom: 54px;
+  left: 16px;
+  max-width: calc(100% - 32px);
+  border-radius: 9px;
+  background: #18181bf5;
+  box-shadow: 0 3px 16px #0005;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.dock button,
+.dock select {
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  height: 31px;
+  padding: 5px 8px;
+  font-size: 13px;
+  color: #efeff1;
+}
+.dock button:hover,
+.dock select:hover {
+  background: #ffffff1c;
+}
+.dock button.primary {
+  background: #8739ec;
+  color: white;
+  padding: 6px 14px;
+}
+.dock button.primary:hover {
+  background: #a060ff;
+}
+.dock select {
+  background: #ffffff10;
+  font-weight: 600;
+  padding: 0 4px;
+}
+.dock option {
+  background: #25252c;
+}
+.dock .transport,
+.listen,
+.position,
+.stepper,
+.finish,
+.foot,
+.times {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dock:not(.editing) .transport {
+  padding: 5px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.volume {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 6px;
+}
+.dock .volume button {
+  padding: 4px;
+  height: 28px;
+  min-width: 25px;
+}
+#looping {
+  white-space: nowrap;
+  color: var(--lav);
+  font-weight: 600;
+  font-size: 12px;
+}
+@container (max-width:735px) {
+  #looping {
+    display: none;
+  }
+}
+.volume input {
+  margin: 0;
+  padding: 0;
+  width: clamp(68px, 10cqw, 108px);
+  height: 24px;
+  appearance: none;
+  background: transparent;
+  border-radius: 4px;
+}
+.volume input::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 4px;
+  background: linear-gradient(to right, #b384ff var(--level), #60606b var(--level));
+}
+.volume input::-webkit-slider-thumb {
+  appearance: none;
+  background: #f5f3ff;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border-radius: 100%;
+  box-shadow: 0 1px 3px #0007;
+}
+.volume input:is(:hover, :focus-visible)::-webkit-slider-thumb {
+  background: #d7bfff;
+}
+.position {
+  justify-content: flex-end;
+}
+.position button {
+  gap: 5px;
+}
+.position button i {
+  height: 7px;
+  width: 7px;
+  border-radius: 50%;
+  background: #ff4257;
+}
+.position button:disabled {
+  opacity: 1;
+}
+.stepper {
+  justify-content: center;
+  gap: 1px;
+}
+.stepper [data-cmd='play'] {
+  border: 1.5px solid #e2e2e7;
+  border-radius: 50%;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+}
+.stepper svg {
+  fill: currentColor;
+  width: 15px;
+  height: 15px;
+}
+.stepper [data-cmd='play'] svg {
+  stroke-width: 3px;
+}
+.dock.editing {
+  right: 16px;
+  bottom: 12px;
+  background: #101014;
+  border: 1px solid #3a3943;
+  box-shadow: 0 8px 28px #0008;
+  overflow: hidden;
+}
+.dock.editing .transport {
+  background: #26262d;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  padding: 7px 12px;
+}
+#elapsed {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  padding-inline: 4px;
+}
+.timeline {
+  position: relative;
+  margin: 21px 0 14px;
+  padding-inline: 47px;
+}
+.dock .pan {
+  position: absolute;
+  top: 0;
+  width: 24px;
+  height: 100%;
+  color: #d7bfff;
+  padding: 0;
+  background: #302343;
+}
+.dock .pan:hover {
+  background: #513582;
+}
+.older {
+  left: 4px;
+}
+.newer {
+  right: 4px;
+}
+.older svg {
+  transform: rotate(90deg);
+}
+.newer svg {
+  transform: rotate(-90deg);
+}
+.track {
+  position: relative;
+  height: clamp(38px, 5.6cqw, 70px);
+  user-select: none;
+  touch-action: none;
+  cursor: crosshair;
+}
+.strip,
+.selection {
+  position: absolute;
+  inset: 0;
+  background-color: #1c0c35;
+  background-image: repeating-linear-gradient(90deg, #a577fd20 0 1px, transparent 1px 17px);
+  box-shadow: inset 0 0 0 1px #a577fd25;
+  border-radius: 5px;
+}
+.future {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(115deg, #ffffff08 0 1px, transparent 1px 6px), #18181e;
+  border-radius: 0 5px 5px 0;
+  box-shadow: inset 0 0 0 1px #ffffff10;
+}
+.selection {
+  background-color: #2d1158b5;
+  box-shadow: inset 0 0 0 2px #994aff;
+  cursor: grab;
+  border-radius: 1px;
+}
+.track:active .selection {
+  cursor: grabbing;
+}
+.dock .grip {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  width: 20px;
+  padding: 0;
+  background: #9147ff;
+  border-radius: 7px 0 0 7px;
+  cursor: ew-resize;
+}
+/* Keep the handle draggable when the white playhead passes over it. */
+.dock .grip::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+}
+.dock .grip:active {
+  transform: none;
+}
+.dock .grip.left {
+  right: calc(100% - 2px);
+}
+.dock .grip.right {
+  left: calc(100% - 2px);
+  border-radius: 0 7px 7px 0;
+}
+.dock .grip:after {
+  content: '';
+  width: 3px;
+  height: 40%;
+  max-height: 22px;
+  border-radius: 3px;
+  background: white;
+}
+.dock .grip:hover {
+  background: #ad74ff;
+}
+.needle,
+.marker {
+  position: absolute;
+  top: -5px;
+  bottom: -5px;
+  width: 3px;
+  transform: translateX(-50%);
+  z-index: 3;
+  background: white;
+  box-shadow: 0 1px 4px #0009;
+  border-radius: 3px;
+  pointer-events: none;
+}
+.needle span {
+  position: absolute;
+  inset: 0 -5px;
+  cursor: ew-resize;
+  pointer-events: auto;
+}
+.needle span:focus-visible {
+  outline: 1px solid white;
+}
+.marker {
+  width: 2px;
+  top: 0;
+  bottom: 0;
+  background: #ffce70;
+  z-index: 2;
+}
+.marker:before {
+  content: '';
+  position: absolute;
+  top: -12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 12px;
+  height: 10px;
+  clip-path: polygon(0 0, 100% 0, 100% 50%, 50% 100%, 0 50%);
+  background: #ffce70;
+}
+.track output {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  background: #0b0b12ee;
+  border: 1px solid #ffffff24;
+  color: white;
+  font-weight: 600;
+  font-size: 12px;
+  padding: 4px 7px;
+  border-radius: 5px;
+  z-index: 4;
+  pointer-events: none;
+}
+.foot {
+  justify-content: space-between;
+  padding: 0 12px 11px 18px;
+  gap: 4px;
+}
+.times {
+  gap: 14px;
+  white-space: nowrap;
+  font-size: 12px;
+  color: #c8c8d4;
+}
+#point {
+  color: #ffce70;
+}
+#point:before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  transform: rotate(45deg);
+  background: #ffce70;
+  margin-right: 7px;
+}
+.finish [data-cmd='export'] {
+  min-width: 149px;
+}
+@container (max-width:660px) {
+  #span {
+    display: none;
+  }
+  .dock.editing {
+    left: 6px;
+    right: 6px;
+    max-width: none;
+    bottom: 4px;
+  }
+  .dock.editing .transport {
+    padding: 5px;
+  }
+  .foot {
+    padding: 0 6px 8px 10px;
+  }
+  .dock.editing #elapsed {
+    font-size: 11px;
+    padding: 0;
+  }
+  .timeline {
+    padding-inline: 43px;
+    margin: 18px 0 10px;
+  }
+  .dock .pan {
+    width: 20px;
+  }
+  .volume {
+    padding: 0 2px;
+  }
+  .volume input {
+    width: 60px;
+  }
+  .editing .listen {
+    gap: 4px;
+  }
+}
+@container (max-width:480px) {
+  .dock.editing #elapsed {
+    display: none;
+  }
+  .times {
+    font-size: 10px;
+  }
+  .finish [data-cmd='export'] {
+    padding: 4px 7px;
+    min-width: 0;
+  }
+  .dock button {
+    font-size: 12px;
+    padding: 4px;
+  }
+}
+@container (max-width:370px) {
+  .dock.editing .transport {
+    grid-template-columns: auto 1fr auto;
+    gap: 1px;
+  }
+  .editing .volume input {
+    width: 38px;
+  }
+  .dock.editing select {
+    font-size: 11px;
+    padding: 0;
+  }
+  .dock .stepper button {
+    padding: 2px;
+  }
+}
+.toast {
+  position: absolute;
+  top: 18px;
+  left: 18px;
+  background: #171720f7;
+  box-shadow: 0 5px 25px #0005;
+  border-radius: 12px;
+  border: 1px solid #ffffff24;
+  max-width: calc(100% - 36px);
+  padding: 12px 15px;
+  z-index: 6;
+}
+.toast b {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.toast b svg {
+  color: var(--mint);
+}
+.toast p {
+  margin: 3px 0 7px;
+}
+.toast .tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.toast .tools button {
+  padding: 5px 8px;
+  font-size: 12px;
+  background: #312d40;
+}

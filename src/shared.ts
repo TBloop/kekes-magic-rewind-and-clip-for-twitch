@@ -1,0 +1,151 @@
+export const extensionName = 'Live Rewind & Clip for Twitch'
+export const labels = {
+  back: 'Rewind',
+  forward: 'Forward',
+  live: 'Return to live',
+  clip: 'Open clip editor',
+}
+export type Action = keyof typeof labels
+export const actions = Object.keys(labels) as Action[]
+export const defaults = {
+  window: 90,
+  mbps: 6,
+  ffz: true,
+  step: 10,
+  auto: 'all',
+  channels: '',
+  source: false,
+  fallback: true,
+  ads: 'skip',
+  filename: '{channel}_{time}_{quality}',
+  notify: true,
+  controls: true,
+  keys: {
+    back: 'Alt+ArrowLeft',
+    forward: 'Alt+ArrowRight',
+    live: 'Alt+End',
+    clip: 'Alt+C',
+  } as Record<Action, string>,
+}
+export type Prefs = typeof defaults
+export type Stats = {
+  limited?: boolean
+  readyEnd?: number
+  qualityChanges?: number[]
+  start: number
+  end: number
+  bytes: number
+  quality: string
+  audio: boolean
+  gaps: number
+  mode: string
+}
+export type Status = Stats & {
+  channel: string
+  phase: string
+  position: number
+  active: boolean
+  replay: boolean
+  editing: boolean
+  source: string
+}
+export type Meta = { channel: string; title: string; category: string }
+export type Compression = {
+  threshold: number
+  knee: number
+  ratio: number
+  attack: number
+  release: number
+  gain: number
+}
+export type Result = {
+  processed?: boolean
+  audioWarning?: string
+  blob: Blob
+  mime?: string
+  start: number
+  end: number
+  quality: string
+  audio: boolean
+  gaps: number
+}
+export type Raw = {
+  type: 'data'
+  key: string
+  data: ArrayBuffer
+  offset: number
+  mode: 'Original' | 'Encoded'
+  clock?: number
+}
+export const empty: Stats = { start: 0, end: 0, bytes: 0, quality: '', audio: false, gaps: 0, mode: '' }
+export const rewindSeconds = (value: number) =>
+  Number.isFinite(value) ? Math.round(bound(value, 5, 3600)) : defaults.window
+export const presets = [15, 30, 45, 60, 90, 120, 180, 300, 600, 900, 1200, 1800]
+export const duration = (s: number) =>
+  s < 60 ? s + ' sec' : Number((s / 60).toFixed(2)) + (s === 60 ? ' minute' : ' minutes')
+export const ram = (s: number, mbps = defaults.mbps) => size(s * mbps * 125000)
+export const size = (n: number) =>
+  n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + ' MB'
+export const clock = (n: number) =>
+  [Math.floor(Math.abs(n) / 60), Math.floor(Math.abs(n) % 60)]
+    .map((k) => String(k).padStart(2, '0'))
+    .join(':')
+export const bound = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x))
+const clean = (name: string) => {
+  const safe = name
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+    .trim()
+    .slice(0, 100)
+    .replace(/^[.]+|[ .]+$/g, '')
+  return /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(safe) ? '_' + safe : safe
+}
+export function filename(p: Prefs, meta: Meta, recorded: number, quality: string) {
+  const d = new Date(recorded),
+    part = (x: number) => String(x).padStart(2, '0')
+  const vars: Record<string, string> = {
+    ...meta,
+    quality,
+    date: [d.getFullYear(), part(d.getMonth() + 1), part(d.getDate())].join('-'),
+    time: [d.getHours(), d.getMinutes(), d.getSeconds()].map(part).join('-'),
+  }
+  const expand = (s: string) => clean(s.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? ''))
+  return (expand(p.filename).replace(/\.mp4$/i, '') || 'Replay') + '.mp4'
+}
+export function channelAt(url: string) {
+  const u = new URL(url)
+  const name = (
+    u.hostname === 'player.twitch.tv' ? u.searchParams.get('channel') : u.pathname.match(/^\/(\w+)\/?$/)?.[1]
+  )?.toLowerCase()
+  if (
+    !name ||
+    !/^\w{1,30}$/.test(name) ||
+    /^(directory|videos|downloads|settings|subscriptions|inventory|drops|wallet|search|jobs|following|turbo|login|signup|friends|messages|creatorcamp|moderator|team|store|p|clips|collections|browse|payments|prime|products|dashboard)$/.test(
+      name,
+    )
+  )
+    return ''
+  return name
+}
+export const enabled = (p: Prefs, channel: string) =>
+  p.auto === 'all' ||
+  (p.auto === 'list' &&
+    p.channels
+      .toLowerCase()
+      .split(/[\s,]+/)
+      .includes(channel))
+export async function prefs(): Promise<Prefs> {
+  const { settings } = (await chrome.storage.local.get('settings')) as { settings?: Prefs }
+  const current = { ...defaults, keys: { ...defaults.keys } }
+  for (const key of Object.keys(defaults) as (keyof Prefs)[]) {
+    if (key !== 'keys' && settings?.[key] !== undefined) Object.assign(current, { [key]: settings[key] })
+  }
+  for (const action of actions) current.keys[action] = settings?.keys?.[action] ?? defaults.keys[action]
+  current.window = rewindSeconds(current.window)
+  return current
+}
+export async function request(op: string, fields: Record<string, unknown> = {}) {
+  const reply = await chrome.runtime.sendMessage({ to: 'background', op, ...fields })
+  if (!reply || reply.error) throw Error(reply?.error ?? 'Reload this Twitch tab to reconnect.')
+  return reply.value
+}
+export const message = (e: unknown) => (e instanceof Error ? e.message : String(e))

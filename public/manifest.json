@@ -1,0 +1,44 @@
+{
+  "manifest_version": 3,
+  "minimum_chrome_version": "148",
+  "message_serialization": "structured_clone",
+  "name": "Live Rewind & Clip for Twitch",
+  "short_name": "Live Rewind",
+  "description": "Rewind Twitch streams and select a clip to save directly in the player.",
+  "version": "0.6.4",
+  "icons": {
+    "16": "16.png",
+    "32": "32.png",
+    "48": "48.png",
+    "128": "128.png"
+  },
+  "permissions": ["storage", "downloads", "offscreen", "system.memory"],
+  "host_permissions": ["https://www.twitch.tv/*", "https://twitch.tv/*", "https://player.twitch.tv/*"],
+  "action": {
+    "default_icon": { "16": "16.png", "32": "32.png", "48": "48.png", "128": "128.png" },
+    "default_popup": "popup.html",
+    "default_title": "Live Rewind & Clip for Twitch"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["48.png"],
+      "matches": ["https://www.twitch.tv/*", "https://twitch.tv/*", "https://player.twitch.tv/*"]
+    }
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://www.twitch.tv/*", "https://twitch.tv/*", "https://player.twitch.tv/*"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "js": ["tap.js"]
+    },
+    {
+      "matches": ["https://www.twitch.tv/*", "https://twitch.tv/*", "https://player.twitch.tv/*"],
+      "run_at": "document_start",
+      "js": ["content.js"]
+    }
+  ]
+}

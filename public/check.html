@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Live Rewind &amp; Clip for Twitch check - starting</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font:
+          16px/1.5 'Segoe UI',
+          sans-serif;
+        background: #121219;
+        color: #f6f5fd;
+      }
+      body {
+        max-width: 560px;
+        margin: 10vh auto;
+        padding: 0 24px;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        font-weight: 600;
+        color: #c4abff;
+      }
+      h1 {
+        font-size: 28px;
+        letter-spacing: -0.7px;
+      }
+      section {
+        border: 1px solid #383847;
+        border-radius: 16px;
+        background: #1c1c26;
+        padding: 6px 22px;
+      }
+      section p {
+        display: flex;
+        justify-content: space-between;
+        gap: 14px;
+      }
+      strong {
+        color: #73ebc7;
+        text-align: end;
+      }
+      strong.wait {
+        color: #ffbf76;
+      }
+      footer {
+        font-size: 14px;
+        color: #b6b4c7;
+        margin-top: 20px;
+      }
+    </style>
+  </head>
+  <body>
+    <header><img src="48.png" width="36" height="36" alt="" />Live Rewind &amp; Clip for Twitch</header>
+    <h1 id="summary" aria-live="polite">Checking playback…</h1>
+    <section>
+      <p>Connected streams <strong id="count">Checking</strong></p>
+      <p>Recording mode <strong id="mode">Checking</strong></p>
+      <p>Audio packets <strong id="audio">Checking</strong></p>
+      <p>Buffer advancing <strong id="progress">Checking</strong></p>
+    </section>
+    <footer id="hint"></footer>
+    <footer id="scope">
+      This local check reads recording status for 30 seconds. It won’t seek, save clips or change playback.
+      Reload to repeat it or close this tab when finished.
+    </footer>
+    <script src="check.js"></script>
+  </body>
+</html>

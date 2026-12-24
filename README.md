@@ -25,8 +25,8 @@ Rewind live Twitch streams, replay missed moments, and save MP4 clips locally wi
 | Action | Default shortcut |
 | --- | --- |
 | Open clip editor | `Alt+C` |
-| Rewind 10 seconds | `Alt+Left` |
-| Forward 10 seconds | `Alt+Right` |
+| Rewind 5 seconds | `Alt+Left` |
+| Forward 5 seconds | `Alt+Right` |
 | Return to live | `Alt+End` |
 
 Shortcuts can be customized in **Settings → Keyboard shortcuts**. Rewind history starts when buffering begins and clears when the tab is refreshed, closed, or navigated away.

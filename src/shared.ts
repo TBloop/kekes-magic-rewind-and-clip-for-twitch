@@ -11,7 +11,7 @@ export const defaults = {
   window: 90,
   mbps: 6,
   ffz: true,
-  step: 10,
+  step: 5,
   auto: 'all',
   channels: '',
   source: false,

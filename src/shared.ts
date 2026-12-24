@@ -1,4 +1,4 @@
-export const extensionName = 'Live Rewind & Clip for Twitch'
+export const extensionName = "keke's Magic Rewind and Clip for Twitch"
 export const labels = {
   back: 'Rewind',
   forward: 'Forward',

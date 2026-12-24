@@ -21,7 +21,7 @@ try {
   const auto = page.locator('[data-key=auto]'),
     channels = page.locator('[data-key=channels]')
   await auto.waitFor()
-  assert.equal(await page.title(), 'Live Rewind & Clip for Twitch')
+  assert.equal(await page.title(), "keke's Magic Rewind and Clip for Twitch")
   await page.waitForFunction(
     () => document.querySelector('main').shadowRoot.querySelector('img.logo')?.naturalWidth === 48,
   )

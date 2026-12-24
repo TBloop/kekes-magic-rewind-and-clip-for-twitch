@@ -41,7 +41,7 @@ export async function inspectExtensions(ctx, expected) {
       items.map((x) => [x.name, x.enabled, x.errors]),
     )
     assert.equal(items.filter((i) => i.enabled).length, expected)
-    const item = items.find((i) => i.name === 'Live Rewind & Clip for Twitch')
+    const item = items.find((i) => i.name === "keke's Magic Rewind and Clip for Twitch")
     assert(item?.enabled, 'Rewind is missing')
     return item.id
   } finally {

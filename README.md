@@ -1,4 +1,4 @@
-# <img src="public/128.png" width="36" height="36" alt="" align="absmiddle" /> Live Rewind & Clip for Twitch
+# <img src="public/128.png" width="36" height="36" alt="" align="absmiddle" /> keke's Magic Rewind and Clip for Twitch
 
 Rewind live Twitch streams, replay missed moments, and save MP4 clips locally without leaving the player — even when VODs are disabled.
 
@@ -15,9 +15,9 @@ Rewind live Twitch streams, replay missed moments, and save MP4 clips locally wi
 ## Settings
 
 <p align="center">
-  <img src="docs/settings-popup.png" width="360" alt="Extension settings popup (top)" />
+  <img src="docs/settings-top-v2.png" width="360" alt="Extension settings popup (top)" />
   &nbsp;&nbsp;
-  <img src="docs/settings-bottom.png" width="360" alt="Extension settings popup (bottom)" />
+  <img src="docs/settings-bottom-v2.png" width="360" alt="Extension settings popup (bottom)" />
 </p>
 
 ## Controls
@@ -39,7 +39,7 @@ The extension shares 10% of physical RAM across recording tabs (with a 256 MiB f
 
 1. Open your browser’s extensions page (`chrome://extensions` or `brave://extensions`) and enable **Developer mode**.
 2. Click **Load unpacked** and select the `dist` folder (or unzip a release archive first).
-3. Refresh open Twitch tabs and pin **Live Rewind & Clip for Twitch** for quick access to Settings.
+3. Refresh open Twitch tabs and pin **keke's Magic Rewind and Clip for Twitch** for quick access to Settings.
 
 Requires Chromium 148+. Independent extension — not affiliated with Twitch. Only save content you have permission to keep.
 

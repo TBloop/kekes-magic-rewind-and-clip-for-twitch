@@ -1,6 +1,6 @@
 # Privacy and permissions
 
-Live Rewind & Clip for Twitch processes media locally. It has no telemetry, external service, remote configuration, sign-in, or advertising. Choosing higher playback quality can change the traffic Twitch delivers to your browser.
+keke's Magic Rewind and Clip for Twitch processes media locally. It has no telemetry, external service, remote configuration, sign-in, or advertising. Choosing higher playback quality can change the traffic Twitch delivers to your browser.
 
 The extension runs on twitch.tv, www.twitch.tv and player.twitch.tv. It observes the active video player, source buffers and small dedicated-worker bootstrap blobs used by the player. It copies unencrypted MP4 packets or, when enabled and needed, records the playing video element. The rolling buffer is temporary. The extension does not intentionally write rolling footage to files. Browser memory management can page data to disk.
 

@@ -54,9 +54,10 @@ label.row {
 }
 .brand {
   font-weight: 700;
-  letter-spacing: -0.6px;
-  font-size: 16px;
+  letter-spacing: -0.35px;
+  font-size: 13.5px;
   gap: 4px;
+  white-space: nowrap;
 }
 .logo {
   width: 30px;

@@ -2,10 +2,10 @@
   "manifest_version": 3,
   "minimum_chrome_version": "148",
   "message_serialization": "structured_clone",
-  "name": "Live Rewind & Clip for Twitch",
-  "short_name": "Live Rewind",
+  "name": "keke's Magic Rewind and Clip for Twitch",
+  "short_name": "Magic Rewind",
   "description": "Rewind Twitch streams and select a clip to save directly in the player.",
-  "version": "0.6.6",
+  "version": "0.6.7",
   "icons": {
     "16": "16.png",
     "32": "32.png",
@@ -17,7 +17,7 @@
   "action": {
     "default_icon": { "16": "16.png", "32": "32.png", "48": "48.png", "128": "128.png" },
     "default_popup": "popup.html",
-    "default_title": "Live Rewind & Clip for Twitch"
+    "default_title": "keke's Magic Rewind and Clip for Twitch"
   },
   "background": {
     "service_worker": "background.js"

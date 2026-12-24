@@ -21,7 +21,7 @@ async function separateProbe() {
   const reply = await chrome.runtime.sendMessage({ to: 'background', op: 'streams' })
   const selected = reply?.value?.[0]?.status
   if (!selected?.active || !selected.end || !/^[a-z0-9_]{1,30}$/.test(selected.channel)) {
-    document.title = 'Live Rewind & Clip for Twitch check - no stream'
+    document.title = 'keke's Magic Rewind and Clip for Twitch check - no stream'
     set('summary', 'Open a live stream before testing')
     return
   }
@@ -102,13 +102,13 @@ async function separateProbe() {
                     : s.phase !== s.mode
                       ? 'interrupted'
                       : 'buffering'
-      document.title = 'Live Rewind & Clip for Twitch check - separate tab - ' + reason
+      document.title = 'keke's Magic Rewind and Clip for Twitch check - separate tab - ' + reason
       if (movingSamples > 1 && moving && s.audio && !s.replay && s.end - s.start > 9 && s.phase === s.mode) {
         await replayProbe(tab.id)
         return
       }
     }
-    document.title = 'Live Rewind & Clip for Twitch check - separate tab inconclusive - ' + reason
+    document.title = 'keke's Magic Rewind and Clip for Twitch check - separate tab inconclusive - ' + reason
     set('summary', 'Could not start the separate test')
   } finally {
     window.removeEventListener('pagehide', cleanup)
@@ -129,7 +129,7 @@ async function replayProbe(id) {
     set('summary', 'Replay test skipped')
     set('hint', 'The target needs to be playing live with at least six seconds buffered.')
     document.title =
-      'Live Rewind & Clip for Twitch check - skipped - ' +
+      'keke's Magic Rewind and Clip for Twitch check - skipped - ' +
       (before.replay
         ? 'in replay'
         : !before.audio
@@ -173,7 +173,7 @@ async function replayProbe(id) {
         : 'The player returned to live, but replay progress could not be confirmed.',
   )
   document.title =
-    'Live Rewind & Clip for Twitch check - ' +
+    'keke's Magic Rewind and Clip for Twitch check - ' +
     (ok ? 'replay and live OK' : final.replay ? 'check player' : 'replay inconclusive')
 }
 async function check() {
@@ -206,7 +206,7 @@ async function check() {
           : 'Keep the stream playing and wait for audio and video packets. A paused tab or ad break can delay this check.',
     )
     document.title =
-      'Live Rewind & Clip for Twitch check - ' +
+      'keke's Magic Rewind and Clip for Twitch check - ' +
       (good ? 'video and audio OK' : !s ? 'no stream' : moving ? 'video moving' : 'waiting')
     previous = current
     if (testReplay && good && s.end - s.start >= 6) return replayProbe(current.id)
@@ -216,5 +216,5 @@ async function check() {
 ;(testSeparate ? separateProbe() : check()).catch(() => {
   set('summary', 'Could not read stream status')
   set('hint', 'Refresh Twitch and this page after reloading the extension.')
-  document.title = 'Live Rewind & Clip for Twitch check - unavailable'
+  document.title = 'keke's Magic Rewind and Clip for Twitch check - unavailable'
 })

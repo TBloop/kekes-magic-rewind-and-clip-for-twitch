@@ -223,10 +223,9 @@ section h2 + p {
   color: var(--dim);
 }
 .feedback-footer {
-  padding: 10px 16px;
+  padding: 12px 16px 14px;
   text-align: center;
-  border-top: 1px solid var(--line);
-  font-size: 12px;
+  font-size: 14px;
 }
 .feedback-footer a {
   color: var(--lav);

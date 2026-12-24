@@ -222,3 +222,16 @@ section h2 + p {
   font-size: 12px;
   color: var(--dim);
 }
+.feedback-footer {
+  padding: 10px 16px;
+  text-align: center;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+.feedback-footer a {
+  color: var(--lav);
+  text-decoration: none;
+}
+.feedback-footer a:hover {
+  text-decoration: underline;
+}

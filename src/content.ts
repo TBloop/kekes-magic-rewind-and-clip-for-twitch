@@ -107,7 +107,8 @@ let mounted: Element | undefined,
   ready = false
 let toastTimer = 0,
   frame = 0,
-  exporting = false
+  exporting = false,
+  exportProgress = 0
 let lastChannel = '',
   switchSrc = '',
   lastSourceCheck = 0
@@ -277,14 +278,29 @@ async function saveClip() {
   }
   const recorded = Date.now() - Math.max(0, s.end - to) * 1000
   exporting = true
+  exportProgress = 0
   paint()
   try {
     const result = await rendered.get(capture, { from, to })
+    let outBlob = result.blob
+    let reencoded = false
+    try {
+      const compat: { blob: Blob; encoded: boolean } = await request('compatible', {
+        blob: result.blob,
+        duration: result.end - result.start,
+      })
+      if (compat.blob?.size) {
+        outBlob = compat.blob
+        reencoded = compat.encoded
+      }
+    } catch {
+      // Fall back to the lossless remuxed clip if compatible encoding is unavailable.
+    }
     const downloadId: number = await request('export', {
       meta,
       recorded,
       quality: result.quality,
-      blob: result.blob,
+      blob: outBlob,
     })
     if (selection === selected) {
       closeEditor()
@@ -292,11 +308,12 @@ async function saveClip() {
     }
     notice(
       'Clip saved',
-      `${meta.channel} · ${stamp(result.end - result.start)} · ${result.quality} · ${size(result.blob.size)}${result.audio ? '' : ' · No audio'}${result.gaps ? ' · Gap skipped' : ''}${result.processed ? ' · FFZ audio' : result.audioWarning ? ' · ' + result.audioWarning : ''}`,
+      `${meta.channel} · ${stamp(result.end - result.start)} · ${result.quality} · ${size(outBlob.size)}${result.audio ? '' : ' · No audio'}${result.gaps ? ' · Gap skipped' : ''}${result.processed ? ' · FFZ audio' : result.audioWarning ? ' · ' + result.audioWarning : ''}${reencoded ? '' : ' · Source copy'}`,
       downloadId,
     )
   } finally {
     exporting = false
+    exportProgress = 0
     paint()
   }
 }
@@ -479,8 +496,11 @@ function draw() {
     : stamp(clip.from - origin) + ' – ' + stamp(clip.to - origin)
   if (clipPoint.textContent !== point) clipPoint.textContent = point
   if (span.textContent !== times) span.textContent = times
-  const label = exporting ? 'Saving…' : 'Save clip · ' + stamp(clip.to - clip.from)
+  const pct = Math.round(bound(exportProgress, 0, 1) * 100)
+  const label = exporting ? (pct > 0 ? `Saving… ${pct}%` : 'Preparing…') : 'Save clip · ' + stamp(clip.to - clip.from)
   if (saveButton.textContent !== label) saveButton.textContent = label
+  saveButton.classList.toggle('saving', exporting)
+  saveButton.style.setProperty('--progress', exporting ? pct + '%' : '0%')
   saveButton.disabled = expired || exporting || !!drag
   const max = (end - origin).toFixed(1)
   for (const [el, t] of [
@@ -584,7 +604,18 @@ track.onpointerup = (e) => {
     t = timeAt(e.clientX)
   drag = undefined
   tip.hidden = true
-  if (moved && part !== 'seek') loopRange()
+  if (moved && part !== 'seek') {
+    if (part === 'from' || part === 'to') {
+      const target =
+        part === 'from'
+          ? selection.from
+          : player.paused
+            ? Math.max(selection.from, selection.to - 0.05)
+            : Math.max(selection.from, selection.to - 1.5)
+      void preview(target)
+    }
+    loopRange()
+  }
   else if (!moved && (part === 'move' || part === 'seek')) void preview(t)
   draw()
 }
@@ -729,6 +760,11 @@ window.addEventListener(
 chrome.runtime.onMessage.addListener((m, _sender, respond) => {
   if (m.op === 'status') {
     respond(status())
+    return
+  }
+  if (m.op === 'export-progress' && exporting) {
+    exportProgress = Number(m.progress) || 0
+    paint()
     return
   }
   if (m.op === 'action') {

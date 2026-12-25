@@ -97,11 +97,11 @@ export class Ring {
   get storedBytes() {
     return this.videoBytes + this.audioBytes + this.pendingBytes
   }
-  // Hold the visible history during editing, with at most one extra window of media.
+  // Hold the visible history while editing (still bounded by byteLimit memory protection).
   editingFrom?: number
   private floor(end: number) {
     const normal = end - this.seconds - this.ahead
-    return Math.max(normal - this.seconds, Math.min(normal, this.editingFrom ?? normal))
+    return this.editingFrom != null ? Math.min(normal, this.editingFrom) : normal
   }
   private ahead = 0
   private parsers = new Map<string, Fragments>()
@@ -336,7 +336,11 @@ export class Ring {
       throw Error('The selection crosses a quality change or expired video. Shorten the purple range.')
     }
     if (stop - start < 0.06) throw Error('Wait for a little more video.')
-    const video = groups.flatMap((g) => g.video.filter((p) => p.t < stop - 0.000001))
+    // Keep decode-order packets up to the last displayed frame so forward B-frame
+    // references (whose presentation time is >= stop) remain intact for decoding.
+    const rawVideo = groups.flatMap((g) => g.video)
+    const lastVideo = rawVideo.findLastIndex((p) => p.t < stop - 0.000001)
+    const video = lastVideo < 0 ? [] : rawVideo.slice(0, lastVideo + 1)
     const audio = this.sounds
       .slice(this.audioHead)
       .filter((p) => p.t >= start - 0.000001 && p.t < stop - 0.000001)
@@ -351,7 +355,7 @@ export class Ring {
       // Negative leading timestamps create an MP4 edit list: keep the decoder preroll, hide it on playback.
       packet.clone({
         timestamp: kind === 'clip' ? t - start : Math.max(0, t - start),
-        duration: kind === 'play' ? packet.duration : Math.min(stop - t, packet.duration),
+        duration: kind === 'play' ? packet.duration : Math.max(0, Math.min(stop - t, packet.duration)),
       })
     let i = 0,
       j = 0
@@ -366,15 +370,19 @@ export class Ring {
       }
     }
     const blob = await finish()
+    const durs = video
+      .map((f) => f.packet.duration)
+      .filter((d) => d > 0)
+      .sort((a, b) => a - b)
+    const midDur = durs.length ? durs[Math.floor(durs.length / 2)] : 0
+    const rawFps = midDur > 0 ? Math.round(1 / midDur) : Math.round(video.length / (stop - start))
+    const fps = [24, 30, 60, 120].find((n) => Math.abs(rawFps - n) <= 1) ?? rawFps
     return {
       mime: kind === 'play' ? await output.getMimeType() : undefined,
       blob,
       start,
       end: stop,
-      quality:
-        v.config.codedHeight +
-        'p' +
-        Math.round(video.length / (video.reduce((s, f) => s + f.packet.duration, 0) || stop - start)),
+      quality: v.config.codedHeight + 'p' + fps,
       audio: !!sound,
       gaps: groups.slice(1).filter((g) => g.cut).length,
     }

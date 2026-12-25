@@ -1,5 +1,6 @@
-import { bound, message, type Result } from './shared'
+import { bound, message, type Compression, type Result } from './shared'
 import type { Capture } from './capture'
+import { ffz } from './clip'
 
 type Session = {
   video: HTMLVideoElement
@@ -105,8 +106,46 @@ export class Playback {
     if (this.original) this.original.muted = this.originalMuted
     this.original = undefined
   }
+  private audioCtx?: AudioContext
+  private audioNode?: MediaElementAudioSourceNode
+  private detachAudio() {
+    try {
+      this.audioNode?.disconnect()
+    } catch {
+      /* Already disconnected */
+    }
+    this.audioNode = undefined
+    if (this.audioCtx) {
+      void this.audioCtx.close().catch(() => {})
+      this.audioCtx = undefined
+    }
+  }
+  private attachAudio(video: HTMLVideoElement, processed = false) {
+    this.detachAudio()
+    if (processed || !this.capture.p.ffz) return
+    const profile: Compression | undefined = ffz(this.capture.video)
+    if (!profile) return
+    try {
+      const ctx = new AudioContext()
+      const src = ctx.createMediaElementSource(video)
+      const comp = ctx.createDynamicsCompressor()
+      comp.threshold.value = profile.threshold
+      comp.knee.value = profile.knee
+      comp.ratio.value = profile.ratio
+      comp.attack.value = profile.attack
+      comp.release.value = profile.release
+      const gain = ctx.createGain()
+      gain.gain.value = profile.gain
+      src.connect(comp).connect(gain).connect(ctx.destination)
+      this.audioCtx = ctx
+      this.audioNode = src
+    } catch {
+      this.detachAudio()
+    }
+  }
   private dispose(c?: Session) {
     if (!c) return
+    if (c === this.current) this.detachAudio()
     c.stop.abort()
     c.video.pause()
     c.video.removeAttribute('src')
@@ -127,7 +166,8 @@ export class Playback {
   private setPlaying(c: Session, playing: boolean) {
     c.paused = !playing
     if (!playing) c.video.pause()
-    else
+    else {
+      if (this.audioCtx?.state === 'suspended') void this.audioCtx.resume().catch(() => {})
       void c.video.play().catch((e) => {
         if (this.current === c && !c.paused && e.name !== 'AbortError') {
           c.paused = true
@@ -135,6 +175,7 @@ export class Playback {
           this.refresh()
         }
       })
+    }
     this.refresh()
   }
   async toggle() {
@@ -218,6 +259,7 @@ export class Playback {
       video.id = 'replay'
       video.classList.remove('pending')
       this.syncAudio()
+      this.attachAudio(video, !!data.processed)
       video.addEventListener('error', () => this.fail(c, Error('Could not play the clip preview.')), {
         signal,
       })
@@ -318,6 +360,7 @@ export class Playback {
       video.id = 'replay'
       video.classList.remove('pending')
       this.syncAudio()
+      this.attachAudio(video, false)
       video.addEventListener('error', () => this.fail(c, Error('Could not decode this replay.')), { signal })
       video.addEventListener('timeupdate', () => this.pump(c), { signal })
       video.addEventListener('waiting', () => this.pump(c, true), { signal })

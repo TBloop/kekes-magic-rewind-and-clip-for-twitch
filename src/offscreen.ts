@@ -105,6 +105,19 @@ chrome.runtime.onMessage.addListener((m, _sender, respond) => {
         .catch((e) => respond({ error: message(e) }))
       return true
     }
+    if (m.type === 'compatible') {
+      const report = (progress: number) => {
+        if (m.tabId != null)
+          void chrome.runtime
+            .sendMessage({ to: 'background', op: 'export-progress', tabId: m.tabId, progress })
+            .catch(() => {})
+      }
+      import('./transcode')
+        .then(({ compatible }) => compatible(m.blob, m.duration, report))
+        .then((result) => respond(result))
+        .catch((e) => respond({ error: message(e) }))
+      return true
+    }
     if (m.release) {
       revoke(m.release)
       respond(true)

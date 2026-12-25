@@ -57,6 +57,15 @@
 .dock button.primary:hover {
   background: #a060ff;
 }
+.dock button.primary.saving {
+  background: linear-gradient(
+    to right,
+    #a060ff var(--progress, 0%),
+    #5f2ba8 var(--progress, 0%)
+  );
+  color: #fff;
+  cursor: wait;
+}
 .dock select {
   background: #ffffff10;
   font-weight: 600;

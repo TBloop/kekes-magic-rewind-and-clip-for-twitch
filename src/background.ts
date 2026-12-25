@@ -101,7 +101,7 @@ async function streams() {
   )
   return targets.filter((t) => !!t).sort((a, b) => b.access - a.access)
 }
-async function handle(m: any): Promise<unknown> {
+async function handle(m: any, sender?: chrome.runtime.MessageSender): Promise<unknown> {
   switch (m.op) {
     case 'memory':
       return readMemory()
@@ -136,6 +136,23 @@ async function handle(m: any): Promise<unknown> {
       chrome.downloads.show(item.id)
       return
     }
+    case 'compatible': {
+      await prepare()
+      const response = await chrome.runtime.sendMessage({
+        to: 'offscreen',
+        type: 'compatible',
+        blob: m.blob,
+        duration: m.duration,
+        tabId: sender?.tab?.id,
+      })
+      if (!response?.blob) throw Error(response?.error || 'Compatible export unavailable')
+      return response
+    }
+    case 'export-progress': {
+      if (m.tabId != null)
+        void chrome.tabs.sendMessage(m.tabId, { op: 'export-progress', progress: m.progress }).catch(() => {})
+      return
+    }
     case 'export': {
       const { meta, recorded, quality, blob } = m
       if (!(blob instanceof Blob) || !blob.size) throw Error('Empty recording. Check your browser version.')
@@ -145,9 +162,9 @@ async function handle(m: any): Promise<unknown> {
       throw Error('Unknown replay request.')
   }
 }
-chrome.runtime.onMessage.addListener((m, _sender, respond) => {
+chrome.runtime.onMessage.addListener((m, sender, respond) => {
   if (m.to !== 'background') return
-  handle(m)
+  handle(m, sender)
     .then((value) => respond({ value }))
     .catch((e) => respond({ error: message(e) }))
   return true

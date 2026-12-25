@@ -2,7 +2,7 @@ import { request, type Compression, type Result } from './shared'
 import type { Capture } from './capture'
 import type { Range } from './range'
 
-function ffz(video?: HTMLVideoElement) {
+export function ffz(video?: HTMLVideoElement) {
   if (!video) return
   let profile: Compression | undefined
   const read = (event: Event) => {

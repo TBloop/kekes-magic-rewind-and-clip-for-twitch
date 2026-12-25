@@ -119,7 +119,7 @@ test('clip hides decoding preroll at sub-second handle positions', async () => {
   assert.equal(r.end, 9.25)
   await inspect(r)
 })
-test('editing keeps the marker and selection without unbounded history', async () => {
+test('editing holds the marker and selection until closed, bounded by byteLimit', async () => {
   const ring = new Ring()
   ring.seconds = 5
   for (const part of chunks.slice(0, 9)) await push(ring, part)
@@ -127,8 +127,8 @@ test('editing keeps the marker and selection without unbounded history', async (
   for (const part of chunks.slice(9, 12)) await push(ring, part)
   await inspect(await ring.render(3.3, 10.5))
   for (const part of chunks.slice(12)) await push(ring, part)
-  assert.equal(Math.round(ring.stats().start), 12)
-  await assert.rejects(ring.render(3.3, 15))
+  assert.equal(ring.stats().start, 3)
+  await inspect(await ring.render(3.3, 15))
   ring.editingFrom = undefined
   ring.prune()
   assert.equal(Math.round(ring.stats().start), 17)

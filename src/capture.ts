@@ -417,7 +417,7 @@ export class Capture {
         Math.max(
           this.editingFrom ?? 0,
           this.stats.start,
-          end - this.p.window * (this.editingFrom == null ? 1 : 2),
+          this.editingFrom == null ? end - this.p.window : 0,
         ),
       ),
       end,

@@ -14,7 +14,7 @@ void settings(main)
       chrome.runtime.getURL(f),
     )
     let emoteIndex = 0
-    footer.innerHTML = `<img class="dancer" src="${emotes[0]}" width="96" height="96" alt="" loading="lazy" /><a href="https://github.com/TBloop/live-rewind-and-clip-for-twitch/issues" target="_blank" rel="noopener noreferrer">Suggestions and Bug Reports are appreciated here!</a>`
+    footer.innerHTML = `<img class="dancer" src="${emotes[0]}" width="96" height="96" alt="" loading="lazy" /><a href="https://github.com/TBloop/kekes-magic-rewind-and-clip-for-twitch/issues" target="_blank" rel="noopener noreferrer">Suggestions and Bug Reports are appreciated here!</a>`
     const dancer = footer.querySelector<HTMLImageElement>('.dancer')!
     dancer.onclick = () => {
       emoteIndex = (emoteIndex + 1) % emotes.length

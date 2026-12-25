@@ -5,7 +5,7 @@
   "name": "keke's Magic Rewind and Clip for Twitch",
   "short_name": "Magic Rewind",
   "description": "Rewind Twitch streams and select a clip to save directly in the player.",
-  "version": "0.6.9",
+  "version": "0.6.10",
   "icons": {
     "16": "16.png",
     "32": "32.png",

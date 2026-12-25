@@ -402,6 +402,19 @@ export class Playback {
       this.live()
       return
     }
+    // Automatically cross a quality-change boundary instead of freezing playback.
+    if ((left < 0.25 || (waiting && left < 1)) && behind >= 2.5) {
+      const hasCut = this.capture.stats.qualityChanges?.some((t) => t >= c.end - 0.15 && t <= c.end + 0.6)
+      if (hasCut) {
+        c.busy = true
+        void this.seek(Math.min(this.capture.edge() - 0.1, c.end + 0.06), false)
+          .catch((e) => this.fail(c, e))
+          .finally(() => {
+            c.busy = false
+          })
+        return
+      }
+    }
     if (c.busy || left > Math.max(7, rate * 2) || performance.now() - c.timestamp < 180) return
     const end = Math.min(this.capture.stats.readyEnd ?? 0, c.end + 18)
     if (end < c.end + 0.3) return

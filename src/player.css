@@ -49,6 +49,9 @@
 .dock select:hover {
   background: #ffffff1c;
 }
+.dock.editing [data-cmd='live'] {
+  display: none;
+}
 .dock button.primary {
   background: #8739ec;
   color: white;
@@ -65,6 +68,18 @@
   );
   color: #fff;
   cursor: wait;
+}
+.dock button.move-here {
+  background: #9147ff2e;
+  border: 1px solid #b384ff66;
+  color: #e6dcff;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  padding: 0 9px;
+}
+.dock button.move-here:hover {
+  background: #9147ff4d;
 }
 .dock select {
   background: #ffffff10;

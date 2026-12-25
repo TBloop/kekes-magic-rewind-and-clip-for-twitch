@@ -28,6 +28,11 @@ self.onmessage = ({ data: m }) => {
           .render(m.from, m.to, m.anchor, m.kind)
           .then((result) => send({ id: m.id, result }))
           .catch((e) => send({ id: m.id, error: message(e) }))
+      } else if (m.type === 'segments') {
+        ring
+          .renderSegments(m.from, m.to)
+          .then((result) => send({ id: m.id, result }))
+          .catch((e) => send({ id: m.id, error: message(e) }))
       } else send({ stats: ring.stats() })
     })
     .catch((e) => send({ issue: message(e) }))

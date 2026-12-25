@@ -91,9 +91,16 @@ function revoke(url: string) {
   clearTimeout(urls.get(url))
   if (urls.delete(url)) URL.revokeObjectURL(url)
 }
+const compatibleJobs = new Map<number, AbortController>()
 chrome.runtime.onMessage.addListener((m, _sender, respond) => {
   if (m.to !== 'offscreen') return
   try {
+    if (m.type === 'cancel-compatible') {
+      compatibleJobs.get(m.jobId)?.abort()
+      compatibleJobs.delete(m.jobId)
+      respond(true)
+      return
+    }
     if (m.type === 'protection') {
       respond({ current: initialized ? current : undefined, limited: [...streams].some((s) => s.limited) })
       return
@@ -106,16 +113,24 @@ chrome.runtime.onMessage.addListener((m, _sender, respond) => {
       return true
     }
     if (m.type === 'compatible') {
+      const controller = new AbortController()
+      if (m.jobId != null) compatibleJobs.set(m.jobId, controller)
       const report = (progress: number) => {
-        if (m.tabId != null)
+        if (m.tabId != null && !controller.signal.aborted)
           void chrome.runtime
             .sendMessage({ to: 'background', op: 'export-progress', tabId: m.tabId, progress })
             .catch(() => {})
       }
+      const segments = Array.isArray(m.segments)
+        ? m.segments
+        : [{ blob: m.blob, duration: m.duration }]
       import('./transcode')
-        .then(({ compatible }) => compatible(m.blob, m.duration, report))
+        .then(({ compatible }) => compatible(segments, report, controller.signal))
         .then((result) => respond(result))
         .catch((e) => respond({ error: message(e) }))
+        .finally(() => {
+          if (m.jobId != null && compatibleJobs.get(m.jobId) === controller) compatibleJobs.delete(m.jobId)
+        })
       return true
     }
     if (m.release) {

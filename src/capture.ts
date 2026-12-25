@@ -77,7 +77,7 @@ async function chooseSource(root: Element) {
 }
 
 type Info = { url: string; key: string; bytes: Uint8Array; offset: number }
-type Pending = { resolve: (v: Result) => void; reject: (e: Error) => void }
+type Pending = { resolve: (v: any) => void; reject: (e: Error) => void }
 export class Capture {
   p: Prefs = defaults
   channel = ''
@@ -435,6 +435,14 @@ export class Capture {
       const id = ++this.serial
       this.jobs.set(id, { resolve, reject })
       this.port.postMessage({ type: 'render', from, to, id, anchor, kind })
+    })
+  }
+  renderSegments(from: number, to: number) {
+    return new Promise<Result[]>((resolve, reject) => {
+      if (!this.port || !this.stats.end || to <= from) return reject(Error('Waiting for buffered video…'))
+      const id = ++this.serial
+      this.jobs.set(id, { resolve, reject })
+      this.port.postMessage({ type: 'segments', from, to, id })
     })
   }
 }

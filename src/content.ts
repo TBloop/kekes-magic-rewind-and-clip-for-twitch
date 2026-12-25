@@ -45,6 +45,7 @@ shadow.innerHTML = `<style>${css}${playerCss}</style>
         <input type="range" min="0" max="100" step="1" aria-label="Volume">
       </div>
       <select aria-label="Playback speed" title="Playback speed">${[1, 1.25, 1.5, 2, 5, 10].map((n) => `<option value="${n}">${n}×</option>`).join('')}</select>
+      <button type="button" data-cmd="moveHere" class="move-here" hidden>Move clip selector here</button>
     </div>
     <div class="stepper">
       ${btn('back', 'Rewind')}${btn('play', 'Play or pause', 'pause')}${btn('forward', 'Forward')}
@@ -99,7 +100,8 @@ const leftHandle = get('.grip.left'),
   span = get('#span')
 const cmd = (id: string) => get<HTMLButtonElement>('[data-cmd="' + id + '"]')
 const saveButton = cmd('export'),
-  liveButton = cmd('live')
+  liveButton = cmd('live'),
+  moveHereButton = cmd('moveHere')
 const player = new Playback(capture, dock, paint, notice)
 const clipButton = createClipButton(() => void action('clip'))
 const transport = get('.transport')
@@ -108,7 +110,9 @@ let mounted: Element | undefined,
 let toastTimer = 0,
   frame = 0,
   exporting = false,
-  exportProgress = 0
+  exportProgress = 0,
+  exportSerial = 0,
+  activeExportId = 0
 let lastChannel = '',
   switchSrc = '',
   lastSourceCheck = 0
@@ -206,12 +210,24 @@ async function playRange() {
       const id = previewId
       const { from, to }: Selection = selection
       try {
-        const cut = capture.stats.qualityChanges?.find((t) => t > from + 0.001 && t < to - 0.001)
-        if (cut !== undefined)
-          throw Error(
-            'Quality changed at ' + stamp(cut - view.origin) + '. Keep both handles on the same side.',
-          )
-        const data = await rendered.get(capture, { from, to })
+        const cut = capture.stats.qualityChanges?.find((t) => t > from + 0.04 && t < to - 0.04)
+        let data: Result
+        if (cut !== undefined) {
+          const segs = await capture.renderSegments(from, to)
+          if (id !== previewId || selection?.from !== from || selection?.to !== to) continue
+          const compat: { blob: Blob; encoded: boolean } = await request('compatible', {
+            segments: segs.map((s) => ({ blob: s.blob, duration: s.end - s.start })),
+          })
+          data = {
+            ...segs[0],
+            blob: compat.blob,
+            end: segs.at(-1)!.end,
+            audio: segs.some((s) => s.audio),
+            gaps: segs.reduce((sum, s) => sum + s.gaps, 0),
+          }
+        } else {
+          data = await rendered.get(capture, { from, to })
+        }
         if (id !== previewId || selection?.from !== from || selection?.to !== to) continue
         toast.hidden = true
         ffzPreview = !!data.processed
@@ -244,7 +260,7 @@ function openEditor() {
   if (selection) return
   const s = status()
   if (s.end - s.start < minLength) throw Error('Waiting for video…')
-  selection = selectAt(s.start, s.end, s.position, s.qualityChanges)
+  selection = selectAt(s.start, s.end, s.position)
   view = openView(s.start, s.end, selection.marker)
   capture.holdForClip(s.start)
   editor.hidden = false
@@ -253,6 +269,12 @@ function openEditor() {
 }
 function closeEditor() {
   if (!selection) return
+  if (exporting && activeExportId) {
+    void request('cancel-compatible', { jobId: activeExportId }).catch(() => {})
+    activeExportId = 0
+    exporting = false
+    exportProgress = 0
+  }
   stopPreviewRequest()
   rendered.clear()
   wanted = undefined
@@ -277,25 +299,43 @@ async function saveClip() {
     category: textAt('[data-a-target="stream-game-link"],[data-a-target="stream-game-name"]'),
   }
   const recorded = Date.now() - Math.max(0, s.end - to) * 1000
+  const jobId = ++exportSerial
+  activeExportId = jobId
   exporting = true
   exportProgress = 0
   paint()
   try {
-    const result = await rendered.get(capture, { from, to })
+    const segs = await capture.renderSegments(from, to)
+    if (selection !== selected || activeExportId !== jobId) return
+    const result: Result =
+      segs.length === 1
+        ? await rendered.get(capture, { from, to })
+        : {
+            ...segs[0],
+            end: segs.at(-1)!.end,
+            audio: segs.some((s) => s.audio),
+            gaps: segs.reduce((sum, s) => sum + s.gaps, 0),
+          }
+    if (selection !== selected || activeExportId !== jobId) return
     let outBlob = result.blob
     let reencoded = false
     try {
-      const compat: { blob: Blob; encoded: boolean } = await request('compatible', {
-        blob: result.blob,
-        duration: result.end - result.start,
-      })
+      const payload =
+        segs.length === 1
+          ? { segments: [{ blob: result.blob, duration: result.end - result.start }], jobId }
+          : { segments: segs.map((s) => ({ blob: s.blob, duration: s.end - s.start })), jobId }
+      const compat: { blob: Blob; encoded: boolean } = await request('compatible', payload)
+      if (selection !== selected || activeExportId !== jobId) return
       if (compat.blob?.size) {
         outBlob = compat.blob
         reencoded = compat.encoded
       }
     } catch {
+      if (selection !== selected || activeExportId !== jobId) return
+      if (segs.length > 1) throw Error('Could not stitch clips across the quality change.')
       // Fall back to the lossless remuxed clip if compatible encoding is unavailable.
     }
+    if (selection !== selected || activeExportId !== jobId) return
     const downloadId: number = await request('export', {
       meta,
       recorded,
@@ -312,9 +352,12 @@ async function saveClip() {
       downloadId,
     )
   } finally {
-    exporting = false
-    exportProgress = 0
-    paint()
+    if (activeExportId === jobId) {
+      activeExportId = 0
+      exporting = false
+      exportProgress = 0
+      paint()
+    }
   }
 }
 async function action(a: string) {
@@ -336,6 +379,19 @@ async function action(a: string) {
         stopPreviewRequest()
         player.live()
         if (selection) reveal(view, s.end, s.start, s.end)
+        break
+      case 'moveHere':
+        if (selection) {
+          const width = Math.min(selection.to - selection.from, s.end - s.start)
+          const left = view.left,
+            right = left + view.span
+          const center = s.position >= left && s.position <= right ? s.position : left + view.span / 2
+          const from = bound(center - width / 2, s.start, s.end - width)
+          selection.from = from
+          selection.to = from + width
+          void preview(from)
+          loopRange()
+        }
         break
       case 'clip':
         openEditor()
@@ -415,7 +471,10 @@ function paint() {
   rate.disabled = !s.replay
   rate.value = String(player.rate)
   if (editing) draw()
-  else elapsedTime.textContent = '−' + clock(Math.max(0, s.end - s.position))
+  else {
+    moveHereButton.hidden = true
+    elapsedTime.textContent = '−' + clock(Math.max(0, s.end - s.position))
+  }
 }
 function scrollByTime(seconds: number, room = false) {
   if (!selection || drag) return
@@ -471,6 +530,9 @@ function draw() {
   const { origin, left } = view
   const percent = (v: number) => 100 * fraction(view, v) + '%'
   const within = (t: number) => t >= left && t <= right
+  const offscreen = clip.to < left || clip.from > right
+  const outside = pos < clip.from || pos > clip.to
+  moveHereButton.hidden = !offscreen && !outside
   const expired = clip.from < start - 0.04 || clip.to > end + 0.04 || clip.to - clip.from < minLength - 0.001
   // Only pan on user input or when the oldest retained frame is discarded.
   // Move the live fill and the playhead independently of the range.
@@ -605,15 +667,13 @@ track.onpointerup = (e) => {
   drag = undefined
   tip.hidden = true
   if (moved && part !== 'seek') {
-    if (part === 'from' || part === 'to') {
-      const target =
-        part === 'from'
-          ? selection.from
-          : player.paused
-            ? Math.max(selection.from, selection.to - 0.05)
-            : Math.max(selection.from, selection.to - 1.5)
-      void preview(target)
-    }
+    const target =
+      part === 'to'
+        ? player.paused
+          ? Math.max(selection.from, selection.to - 0.05)
+          : Math.max(selection.from, selection.to - 1.5)
+        : selection.from
+    void preview(target)
     loopRange()
   }
   else if (!moved && (part === 'move' || part === 'seek')) void preview(t)

@@ -141,12 +141,17 @@ async function handle(m: any, sender?: chrome.runtime.MessageSender): Promise<un
       const response = await chrome.runtime.sendMessage({
         to: 'offscreen',
         type: 'compatible',
+        segments: m.segments,
         blob: m.blob,
         duration: m.duration,
+        jobId: m.jobId,
         tabId: sender?.tab?.id,
       })
       if (!response?.blob) throw Error(response?.error || 'Compatible export unavailable')
       return response
+    }
+    case 'cancel-compatible': {
+      return chrome.runtime.sendMessage({ to: 'offscreen', type: 'cancel-compatible', jobId: m.jobId }).catch(() => false)
     }
     case 'export-progress': {
       if (m.tabId != null)

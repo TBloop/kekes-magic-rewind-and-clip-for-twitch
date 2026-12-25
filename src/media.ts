@@ -387,4 +387,26 @@ export class Ring {
       gaps: groups.slice(1).filter((g) => g.cut).length,
     }
   }
+  async renderSegments(from: number, to: number): Promise<Result[]> {
+    const stats = this.stats()
+    if (!this.last || to <= stats.start || from >= to) throw Error('That moment is outside the buffer.')
+    if (from < stats.start - 0.04 || to > stats.end + 0.04) {
+      throw Error('The selection crosses expired video. Move the purple range inside the buffer.')
+    }
+    const cuts = stats.qualityChanges?.filter((t) => t > from + 0.04 && t < to - 0.04) ?? []
+    if (!cuts.length) return [await this.render(from, to, to - 0.001, 'clip')]
+    const points = [from, ...cuts, to]
+    const results: Result[] = []
+    let cursor = from
+    for (let i = 0; i < points.length - 1; i++) {
+      const a = Math.max(cursor, points[i]),
+        b = points[i + 1]
+      if (b - a < 0.06) continue
+      const r = await this.render(a, b, b - 0.001, 'clip')
+      results.push(r)
+      cursor = r.end
+    }
+    if (!results.length) throw Error('Wait for a little more video.')
+    return results
+  }
 }

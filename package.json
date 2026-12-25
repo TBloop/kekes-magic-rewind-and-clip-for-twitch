@@ -2,7 +2,7 @@
   "name": "live-rewind-and-clip-for-twitch",
   "private": true,
   "type": "module",
-  "version": "0.6.7",
+  "version": "0.6.8",
   "scripts": {
     "format": "prettier --write src tests public *.mjs package.json tsconfig.json",
     "build": "tsc --noEmit && node build.mjs",

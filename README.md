@@ -2,7 +2,7 @@
 
 Rewind live Twitch streams, replay missed moments, and save MP4 clips locally without leaving the player — even when VODs are disabled.
 
-![Clip editor seek bar](docs/clip-editor.png)
+![Clip editor seek bar](docs/clip-editor-v2.png)
 
 ## Features
 
@@ -16,9 +16,9 @@ Rewind live Twitch streams, replay missed moments, and save MP4 clips locally wi
 ## Settings
 
 <p align="center">
-  <img src="docs/settings-top-v2.png" width="360" alt="Extension settings popup (top)" />
+  <img src="docs/settings-top-v3.png" width="360" alt="Extension settings popup (top)" />
   &nbsp;&nbsp;
-  <img src="docs/settings-bottom-v2.png" width="360" alt="Extension settings popup (bottom)" />
+  <img src="docs/settings-bottom-v3.png" width="360" alt="Extension settings popup (bottom)" />
 </p>
 
 ## Controls

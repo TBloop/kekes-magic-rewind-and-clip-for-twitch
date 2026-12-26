@@ -78,10 +78,21 @@ chrome.runtime.onConnect.addListener((port) => {
       stream.bytes = data.stats.bytes
       stream.limited = !!data.stats.limited
     }
-    port.postMessage(data)
+    try {
+      port.postMessage(data)
+    } catch {
+      /* Port already closed. */
+    }
   }
-  worker.onerror = (e) => port.postMessage({ issue: e.message })
+  worker.onerror = (e) => {
+    try {
+      port.postMessage({ issue: e.message })
+    } catch {
+      /* Port already closed. */
+    }
+  }
   port.onDisconnect.addListener(() => {
+    void chrome.runtime.lastError
     worker.terminate()
     detach(stream)
   })

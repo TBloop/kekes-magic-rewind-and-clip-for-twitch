@@ -7,6 +7,7 @@ import {
   EncodedVideoPacketSource,
   AudioBufferSink,
   AudioBufferSource,
+  getFirstEncodableAudioCodec,
 } from 'mediabunny'
 import { mp4Output } from './mp4.ts'
 import type { Compression } from './shared'
@@ -28,8 +29,14 @@ export async function compress(blob: Blob, profile: Compression, duration: numbe
     const codec = await video.getCodec(),
       config = await video.getDecoderConfig()
     if (!codec || !config) throw Error('No video configuration')
+    const audioCodec = await getFirstEncodableAudioCodec(['aac', 'opus'], {
+      numberOfChannels: 2,
+      sampleRate: 48000,
+      bitrate: 192000,
+    })
+    if (!audioCodec) throw Error('Audio encoder unavailable')
     const picture = new EncodedVideoPacketSource(codec)
-    const sound = new AudioBufferSource({ codec: 'aac', bitrate: 192000 })
+    const sound = new AudioBufferSource({ codec: audioCodec, bitrate: 192000 })
     const { output, finish } = mp4Output()
     output.addVideoTrack(picture)
     output.addAudioTrack(sound)

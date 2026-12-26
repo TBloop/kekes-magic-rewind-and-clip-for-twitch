@@ -5,6 +5,7 @@ import {
   MP4,
   EncodedPacketSink,
   EncodedAudioPacketSource,
+  VideoSample,
   VideoSampleSink,
   VideoSampleSource,
   canEncodeVideo,
@@ -40,7 +41,8 @@ export async function compatible(
       inputs.push(await openInput(seg.blob))
     }
 
-    // Pick encoding parameters from the first valid video track (or largest across segments).
+    // Pick encoding parameters from the largest valid video track across segments,
+    // and verify WebCodecs decodability upfront (e.g. Firefox lacks HEVC WebCodecs decoding).
     let width = 0,
       height = 0,
       fps = 30
@@ -48,11 +50,22 @@ export async function compatible(
     let firstAudioConfig: AudioDecoderConfig | null = null
     for (const input of inputs) {
       const v = await input.getPrimaryVideoTrack()
-      if (v && v.displayWidth * v.displayHeight > width * height) {
-        width = v.displayWidth
-        height = v.displayHeight
-        const stats = await v.computePacketStats(120)
-        if (stats.averagePacketRate > 0) fps = stats.averagePacketRate
+      if (v) {
+        if (!(await v.canDecode())) {
+          if (valid.length === 1) return { blob: valid[0].blob, encoded: false }
+          const vc = await v.getCodec()
+          throw Error(
+            vc === 'hevc'
+              ? 'This browser cannot re-encode HEVC across a quality change — trim the purple range to stay on one side of it.'
+              : 'This browser cannot decode this stream codec across a quality change.',
+          )
+        }
+        if (v.displayWidth * v.displayHeight > width * height) {
+          width = v.displayWidth
+          height = v.displayHeight
+          const stats = await v.computePacketStats(120)
+          if (stats.averagePacketRate > 0) fps = stats.averagePacketRate
+        }
       }
       if (!firstAudioCodec) {
         const a = await input.getPrimaryAudioTrack()
@@ -121,6 +134,8 @@ export async function compatible(
       let offset = 0
       let lastTs = -1
       let lastReport = 0
+      let canvas: OffscreenCanvas | undefined
+      let ctx: OffscreenCanvasRenderingContext2D | null = null
       for (let i = 0; i < inputs.length; i++) {
         signal?.throwIfAborted()
         const seg = valid[i]
@@ -134,6 +149,7 @@ export async function compatible(
         let segOrigin = 0
         let emittedInSeg = false
         for await (const sample of sink.samples(0, seg.duration)) {
+          let scaled: VideoSample | undefined
           try {
             signal?.throwIfAborted()
             if (segFirst) {
@@ -146,9 +162,28 @@ export async function compatible(
             const ts = offset + localTs
             if (ts <= lastTs) continue
             lastTs = ts
-            sample.setTimestamp(ts)
-            if (sample.duration > remaining && remaining > 0) sample.setDuration(remaining)
-            await picture.add(sample, globalFirst || !emittedInSeg ? { keyFrame: true } : undefined)
+            const dur = sample.duration > remaining && remaining > 0 ? remaining : sample.duration
+            let outSample = sample
+            // Keep the highest segment's resolution instead of locking output to a low-res first segment.
+            if (sample.displayWidth !== width || sample.displayHeight !== height) {
+              if (!canvas) {
+                canvas = new OffscreenCanvas(width, height)
+                ctx = canvas.getContext('2d')
+                if (ctx) ctx.imageSmoothingQuality = 'high'
+              }
+              if (ctx) {
+                ctx.fillStyle = '#000'
+                ctx.fillRect(0, 0, width, height)
+                sample.drawWithFit(ctx, { fit: 'contain' })
+                scaled = new VideoSample(canvas, { timestamp: ts, duration: dur })
+                outSample = scaled
+              }
+            }
+            if (outSample === sample) {
+              sample.setTimestamp(ts)
+              if (dur !== sample.duration) sample.setDuration(dur)
+            }
+            await picture.add(outSample, globalFirst || !emittedInSeg ? { keyFrame: true } : undefined)
             globalFirst = false
             emittedInSeg = true
             const now = performance.now()
@@ -157,6 +192,7 @@ export async function compatible(
               onProgress(Math.min(0.99, Math.max(0, ts / totalDuration)))
             }
           } finally {
+            scaled?.close()
             sample.close()
           }
         }

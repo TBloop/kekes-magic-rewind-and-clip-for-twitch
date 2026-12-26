@@ -86,7 +86,7 @@ header {
   font-size: 12px;
 }
 .estimate input[type='number'] {
-  width: 66px;
+  width: 78px;
   padding: 4px 5px;
 }
 section {
@@ -94,23 +94,7 @@ section {
   border-bottom: 1px solid var(--line);
 }
 section h2 + p {
-  margin: 4px 0 3px;
-}
-.protection {
-  display: flex;
-  gap: 5px;
-  align-items: center;
-  color: var(--lav);
-  font-size: 12px;
-  margin-bottom: 10px;
-}
-.protection svg {
-  color: #81ffda;
-  width: 15px;
-  height: 15px;
-}
-.memory-warning {
-  color: #ffcf80;
+  margin: 4px 0 10px;
 }
 .choices {
   display: grid;

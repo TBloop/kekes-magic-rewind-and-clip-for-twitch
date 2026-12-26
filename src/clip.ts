@@ -6,7 +6,16 @@ export function ffz(video?: HTMLVideoElement) {
   if (!video) return
   let profile: Compression | undefined
   const read = (event: Event) => {
-    const d = (event as CustomEvent).detail
+    const raw = (event as CustomEvent).detail
+    if (!raw) return
+    let d = raw
+    if (typeof raw === 'string') {
+      try {
+        d = JSON.parse(raw)
+      } catch {
+        return
+      }
+    }
     if (!d) return
     const valid = (v: number, min: number, max: number) => Number.isFinite(v) && v >= min && v <= max
     if (

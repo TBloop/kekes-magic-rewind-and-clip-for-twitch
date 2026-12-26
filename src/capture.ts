@@ -1,5 +1,4 @@
 import {
-  bound,
   channelAt,
   defaults,
   empty,
@@ -23,59 +22,6 @@ export function findPlayer() {
     .sort((a, b) => score(b) - score(a))[0]
 }
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-// Choose the highest explicit Twitch rendition through its own menu. Never start a second stream.
-async function chooseSource(root: Element) {
-  // Twitch renders the menu in a document-level portal outside the player.
-  const query = (key: string) => document.querySelector<HTMLElement>('[data-a-target="' + key + '"]')
-  const gear = root.querySelector<HTMLElement>('[data-a-target="player-settings-button"]')
-  if (!gear || query('player-settings-menu')) return false
-  gear.click()
-  try {
-    for (let i = 0; i < 12 && !query('player-settings-menu-item-quality'); i++) await wait(70)
-    const menu = query('player-settings-menu-item-quality')
-    if (!menu) return false
-    menu.click()
-    for (
-      let i = 0;
-      i < 12 &&
-      !document.querySelector(
-        '[data-a-target="player-settings-submenu-quality-option"],[data-a-target="player-settings-menu"] input[type=radio]',
-      );
-      i++
-    )
-      await wait(70)
-    const options = [
-      ...document.querySelectorAll<HTMLElement>(
-        '[data-a-target="player-settings-submenu-quality-option"],[data-a-target="player-settings-menu"] label,[data-a-target="player-settings-menu"] [role=menuitemradio]',
-      ),
-    ]
-    const ranked = options
-      .map((el) => {
-        const title = el.textContent || el.getAttribute('aria-label') || el.parentElement?.textContent || ''
-        const res = title.match(/(\d{3,4})p(\d{2})?/i)
-        const score = /auto/i.test(title)
-          ? -1
-          : /source|original/i.test(title)
-            ? 1e7
-            : res
-              ? Number(res[1]) * 100 + Number(res[2] || 0)
-              : -1
-        return { el, score }
-      })
-      .sort((a, b) => b.score - a.score)
-    const option = ranked[0]
-    if (!option || option.score < 0) return false
-    const radio =
-      option.el instanceof HTMLInputElement ? option.el : option.el.querySelector<HTMLInputElement>('input')
-    if (!radio?.checked && option.el.getAttribute('aria-checked') !== 'true') (radio || option.el).click()
-    await wait(80)
-    return true
-  } finally {
-    if (query('player-settings-menu') || query('player-settings-submenu-quality-option')) gear.click()
-  }
-}
-
 type Info = { url: string; key: string; bytes: Uint8Array; offset: number }
 type Pending = { resolve: (v: any) => void; reject: (e: Error) => void }
 export class Capture {
@@ -84,7 +30,6 @@ export class Capture {
   video?: HTMLVideoElement
   active = false
   stats: Stats & { shift?: number } = { ...empty }
-  private source = ''
   private issue = ''
   private manualOverride?: boolean
   private src = ''
@@ -95,14 +40,9 @@ export class Capture {
   private jobs = new Map<number, Pending>()
   private backlog: Raw[] = []
   private inits = new Map<string, Raw>()
-  private recorder?: MediaRecorder
-  private generation = 0
   private lastPacket = 0
-  private retry = 0
-  private lastAttempt = 0
   private adPaused = false
   private session = 0
-  private fallbackStart = 0
   private split = false
   private configured = false
   private editingFrom?: number
@@ -122,21 +62,50 @@ export class Capture {
       },
       { once: true },
     )
-    window.addEventListener(
-      'twr:mp4-v1',
-      (event) => {
-        const info = (event as CustomEvent).detail
-        if (!info || typeof info.url !== 'string') return
-        if (
-          this.configured &&
-          (!this.video || this.src !== info.url || this.video.srcObject !== this.handle)
-        ) {
-          this.tick(channelAt(location.href), findPlayer())
-        }
-        if (event.target === window || event.target === this.video || !this.video) this.accept(info)
-      },
-      { signal },
-    )
+    if (__FIREFOX__) {
+      let tapChannel: MessageChannel | undefined
+      const connectTap = () => {
+        tapChannel?.port1.close()
+        const ch = (tapChannel = new MessageChannel())
+        ch.port1.addEventListener('message', (event) => {
+          let info: Info
+          try {
+            info = structuredClone(event.data)
+          } catch {
+            return
+          }
+          if (!info || typeof info.url !== 'string') return
+          if (
+            this.configured &&
+            (!this.video || this.src !== info.url || this.video.srcObject !== this.handle)
+          ) {
+            this.tick(channelAt(location.href), findPlayer())
+          }
+          this.accept(info)
+        })
+        ch.port1.start()
+        window.postMessage({ twrConnect: true }, location.origin, [ch.port2])
+      }
+      signal.addEventListener('abort', () => tapChannel?.port1.close(), { once: true })
+      window.addEventListener('twr:tap-ready', connectTap, { signal })
+      connectTap()
+    } else {
+      window.addEventListener(
+        'twr:mp4-v1',
+        (event) => {
+          const info = (event as CustomEvent).detail
+          if (!info || typeof info.url !== 'string') return
+          if (
+            this.configured &&
+            (!this.video || this.src !== info.url || this.video.srcObject !== this.handle)
+          ) {
+            this.tick(channelAt(location.href), findPlayer())
+          }
+          if (event.target === window || event.target === this.video || !this.video) this.accept(info)
+        },
+        { signal },
+      )
+    }
   }
   private accept(info: Info) {
     if (
@@ -152,8 +121,7 @@ export class Capture {
     const isInit =
       bytes.length >= 8 && ['ftyp', 'moov'].includes(String.fromCharCode(...bytes.subarray(4, 8)))
     const cacheInit = isInit && bytes.length < 1024 * 1024
-    const recording =
-      this.active && !this.adPaused && !this.recorder && url === this.src && !this.video?.mediaKeys
+    const recording = this.active && !this.adPaused && url === this.src && !this.video?.mediaKeys
     if (!cacheInit && !recording) return
     const item: Raw = {
       type: 'data',
@@ -169,7 +137,7 @@ export class Capture {
     if (recording) this.push(item)
   }
   private seed() {
-    if (!this.active || !this.src || this.adPaused || this.recorder || this.video?.mediaKeys) return
+    if (!this.active || !this.src || this.adPaused || this.video?.mediaKeys) return
     for (const [id, raw] of this.inits) if (id === this.src + raw.key) this.push(raw)
   }
   private push(raw: Raw) {
@@ -185,6 +153,7 @@ export class Capture {
       if (!this.active || session !== this.session) return
       const port = (this.port = chrome.runtime.connect({ name: 'rewind-buffer' }))
       port.onDisconnect.addListener(() => {
+        void chrome.runtime.lastError
         if (this.port === port) {
           this.reset()
           this.issue = 'Reconnecting…'
@@ -214,56 +183,7 @@ export class Capture {
       this.starting = false
     }
   }
-  private stopFallback() {
-    const r = this.recorder
-    this.recorder = undefined
-    if (r) {
-      if (r.state !== 'inactive') r.stop()
-      r.stream.getTracks().forEach((t) => t.stop())
-    }
-  }
-  private fallback() {
-    const video = this.video
-    if (!video || video.mediaKeys || this.recorder || this.retry > Date.now()) return
-    this.retry = Date.now() + 10000
-    let stream: MediaStream | undefined
-    try {
-      stream = (video as HTMLVideoElement & { captureStream: () => MediaStream }).captureStream()
-      if (!stream.getVideoTracks().length) throw Error('Waiting for a video track')
-      const codec = ['avc1.42E01E,mp4a.40.2', 'avc1.42E01E,opus', 'vp9,opus']
-        .map((s) => 'video/mp4;codecs=' + s)
-        .find((s) => MediaRecorder.isTypeSupported(s))
-      if (!codec) throw Error('MP4 recording unavailable')
-      const options = {
-        mimeType: codec,
-        videoBitsPerSecond: Math.round(bound(video.videoHeight ** 2 * 6, 1200000, 20000000)),
-        audioBitsPerSecond: 160000,
-        videoKeyFrameIntervalDuration: 1000,
-      }
-      const rec = (this.recorder = new MediaRecorder(stream, options))
-      const key = 'f' + ++this.generation
-      this.port?.postMessage({ type: 'cut', reset: true })
-      this.fallbackStart = Date.now()
-      rec.ondataavailable = async (e) => {
-        if (this.recorder !== rec || !e.data.size) return
-        const data = await e.data.arrayBuffer()
-        if (this.recorder === rec) this.push({ type: 'data', mode: 'Encoded', key, offset: 0, data })
-      }
-      rec.onerror = () => {
-        if (this.recorder === rec) {
-          this.stopFallback()
-          this.issue = 'Recorder interrupted. Retrying…'
-        }
-      }
-      rec.start(1000)
-    } catch (e) {
-      this.recorder = undefined
-      stream?.getTracks().forEach((t) => t.stop())
-      this.issue = message(e)
-    }
-  }
   private cut(reset: boolean) {
-    this.stopFallback()
     this.lastPacket = Date.now()
     this.port?.postMessage({ type: 'cut', reset, at: this.adPaused ? this.hold : undefined })
     this.seed()
@@ -271,7 +191,6 @@ export class Capture {
   private reset() {
     this.session++
     this.editingFrom = undefined
-    this.stopFallback()
     const old = this.port
     this.port = undefined
     old?.disconnect()
@@ -286,13 +205,8 @@ export class Capture {
   configure(p: Prefs) {
     this.configured = true
     if (p.auto !== this.p.auto || p.channels !== this.p.channels) this.manualOverride = undefined
-    if (p.source !== this.p.source) {
-      this.source = ''
-      this.lastAttempt = 0
-    }
     if (p.window !== this.p.window) this.port?.postMessage({ type: 'window', seconds: p.window })
     this.p = p
-    if (!p.fallback && this.recorder) this.cut(true)
   }
   toggle() {
     this.manualOverride = !this.active
@@ -302,9 +216,7 @@ export class Capture {
     if (changed) {
       this.reset()
       this.manualOverride = undefined
-      this.source = ''
       this.channel = channel
-      this.lastAttempt = 0
       this.adPaused = false
     }
     const active = !!channel && (this.manualOverride ?? enabled(this.p, channel))
@@ -333,12 +245,7 @@ export class Capture {
     if (video && !this.port) void this.connect()
     if (transition || replaced || changed || starting) {
       this.cut(replaced)
-      this.retry = 0
-      if (!pause && transition) {
-        if (this.p.ads === 'split') this.split = true
-        this.lastAttempt = 0
-      }
-      if (replaced) this.lastAttempt = 0
+      if (!pause && transition && this.p.ads === 'split') this.split = true
     }
     if (!video || pause || video.paused || video.readyState < 2 || video.mediaKeys) {
       this.lastPacket = Date.now()
@@ -351,41 +258,11 @@ export class Capture {
       this.seed()
     }
     this.hold = undefined
-    if (
-      this.p.source &&
-      !ad &&
-      (!this.lastAttempt ||
-        (this.source !== 'Highest quality selected' && Date.now() - this.lastAttempt > 60000))
-    ) {
-      this.lastAttempt = Date.now()
-      const root = video.closest(playerSelector)
-      this.source = 'Selecting highest quality…'
-      if (root)
-        void chooseSource(root)
-          .then((ok) => {
-            if (this.p.source)
-              this.source = ok ? 'Highest quality selected' : 'Source unavailable · using playback quality'
-          })
-          .catch(() => {
-            this.source = 'Could not select Source'
-          })
-      else this.source = 'Source menu unavailable'
-    }
-    if (
-      this.recorder &&
-      (this.recorder.state === 'inactive' ||
-        !this.recorder.stream.active ||
-        Date.now() - Math.max(this.fallbackStart, this.lastPacket) > 12000)
-    ) {
-      this.stopFallback()
-      this.issue = 'No recorder data. Retrying…'
-    }
-    if (Date.now() - this.lastPacket > 6000 && this.p.fallback && this.port) this.fallback()
   }
   edge() {
     const { shift, mode, end } = this.stats
     if (this.hold != null) return Math.min(end, this.hold)
-    if (mode === 'Original' && this.video && shift !== undefined && !this.recorder) {
+    if (mode === 'Original' && this.video && shift !== undefined) {
       const t = this.video.currentTime + shift
       if (t >= 0 && t <= end + 5) return Math.min(t, end)
     }
@@ -426,7 +303,6 @@ export class Capture {
       channel: this.channel,
       position: pos ?? end,
       replay: pos != null,
-      source: this.source,
     }
   }
   render(from: number, to: number, anchor?: number, kind: 'play' | 'clip' = 'clip') {

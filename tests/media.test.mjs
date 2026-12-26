@@ -102,6 +102,7 @@ test('stream routing, Windows paths and presets', () => {
   assert(enabled({ ...defaults, auto: 'list', channels: 'this, ANY' }, 'any'))
   assert.equal(duration(90), '1.5 minutes')
   assert.equal(ram(90), '68 MB')
+  assert.equal(ram(90, 8500), '96 MB')
   const name = filename(
     { ...defaults, filename: '{title}' },
     { channel: 'test', title: '..//AUX:|*. ' },

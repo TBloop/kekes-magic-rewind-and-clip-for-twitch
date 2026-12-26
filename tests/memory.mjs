@@ -85,8 +85,6 @@ try {
   assert.equal(reduced.length, 2)
   console.log('Reduced shared limit', Math.floor(total / 2), 'used', usage(reduced))
   await menu.reload()
-  await menu.locator('.memory-warning').waitFor({ timeout: 3000 })
-  await menu.screenshot({ path: resolve(folder, 'memory-warning.png') })
   await worker.evaluate((n) => {
     self.available = n * 6
   }, total)

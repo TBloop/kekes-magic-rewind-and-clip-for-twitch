@@ -106,7 +106,32 @@ const player = new Playback(capture, dock, paint, notice)
 const clipButton = createClipButton(() => void action('clip'))
 const transport = get('.transport')
 let mounted: Element | undefined,
-  ready = false
+  ready = false,
+  lastCutBottom = -1
+function syncBounds() {
+  if (!mounted || dock.hidden) return
+  const hostRect = host.getBoundingClientRect()
+  if (hostRect.height <= 0) return
+  let visibleBottom = Math.min(hostRect.bottom, window.innerHeight)
+  const videoRect = capture.video?.getBoundingClientRect()
+  if (videoRect && videoRect.height > 0 && videoRect.bottom < hostRect.bottom - 1) {
+    visibleBottom = Math.min(visibleBottom, videoRect.bottom)
+  }
+  let ancestor = host.parentElement
+  while (ancestor && ancestor !== document.documentElement) {
+    const oy = getComputedStyle(ancestor).overflowY
+    if (oy === 'hidden' || oy === 'clip' || oy === 'auto' || oy === 'scroll') {
+      const r = ancestor.getBoundingClientRect()
+      if (r.height > 0) visibleBottom = Math.min(visibleBottom, r.bottom)
+    }
+    ancestor = ancestor.parentElement
+  }
+  const cut = Math.round(bound(hostRect.bottom - visibleBottom, 0, Math.max(0, hostRect.height - 220)))
+  if (cut !== lastCutBottom) {
+    lastCutBottom = cut
+    host.style.setProperty('--cut-bottom', cut + 'px')
+  }
+}
 let toastTimer = 0,
   frame = 0,
   exporting = false,
@@ -260,7 +285,7 @@ function openEditor() {
   if (selection) return
   const s = status()
   if (s.end - s.start < minLength) throw Error('Waiting for video…')
-  selection = selectAt(s.start, s.end, s.position)
+  selection = selectAt(s.start, s.end, s.position, s.qualityChanges)
   view = openView(s.start, s.end, selection.marker)
   capture.holdForClip(s.start)
   editor.hidden = false
@@ -330,9 +355,15 @@ async function saveClip() {
         outBlob = compat.blob
         reencoded = compat.encoded
       }
-    } catch {
+    } catch (e) {
       if (selection !== selected || activeExportId !== jobId) return
-      if (segs.length > 1) throw Error('Could not stitch clips across the quality change.')
+      if (segs.length > 1) {
+        const cuts = (s.qualityChanges ?? [])
+          .filter((t) => t > from + 0.04 && t < to - 0.04)
+          .map((t) => stamp(t - view.origin))
+        const where = cuts.length ? ` (at ${cuts.join(', ')})` : ''
+        throw Error(`Could not stitch clips across quality change${where}: ${message(e)}`)
+      }
       // Fall back to the lossless remuxed clip if compatible encoding is unavailable.
     }
     if (selection !== selected || activeExportId !== jobId) return
@@ -458,8 +489,9 @@ function paint() {
   if (editing || !capture.p.controls) clipButton.place()
   else clipButton.place(mounted, s.replay ? transport : undefined)
   clipButton.button.disabled = s.end - s.start < minLength
-  clipButton.button.title = `${extensionName} · Clip · ${clock(s.end - s.start)} available${s.limited ? ' · Limited by memory protection' : ''}${capture.p.keys.clip ? ' · ' + capture.p.keys.clip : ''}`
+  clipButton.button.title = `${extensionName} · Clip · ${clock(s.end - s.start)} available${!__FIREFOX__ && s.limited ? ' · Limited by memory protection' : ''}${capture.p.keys.clip ? ' · ' + capture.p.keys.clip : ''}`
   if (!s.replay && !editing) return
+  syncBounds()
   cmd('back').title = 'Back ' + capture.p.step + ' seconds'
   cmd('forward').title = 'Forward ' + capture.p.step + ' seconds'
   cmd('forward').disabled = liveButton.disabled = !s.replay
@@ -722,6 +754,7 @@ function scan() {
   const root = video?.closest(playerSelector) ?? video?.parentElement ?? undefined
   if (root !== mounted || (root && !host.isConnected)) {
     mounted = root
+    lastCutBottom = -1
     if (root) root.append(host)
     else {
       clipButton.place()
@@ -734,7 +767,7 @@ function scan() {
     closeEditor()
     player.live()
   }
-  if (!capture.stats.limited) warnedAboutMemory = false
+  if (__FIREFOX__ || !capture.stats.limited) warnedAboutMemory = false
   else if (!warnedAboutMemory && mounted && !document.hidden && toast.hidden) {
     warnedAboutMemory = true
     notice(
@@ -791,6 +824,11 @@ const listener = { capture: true, signal: lifetime.signal }
 document.addEventListener('playing', scan, listener)
 document.addEventListener('loadedmetadata', scan, listener)
 window.addEventListener('popstate', schedule, { signal: lifetime.signal })
+window.addEventListener('resize', syncBounds, { passive: true, signal: lifetime.signal })
+window.addEventListener('scroll', syncBounds, { passive: true, capture: true, signal: lifetime.signal })
+const resizeObserver = new ResizeObserver(syncBounds)
+resizeObserver.observe(host)
+lifetime.signal.addEventListener('abort', () => resizeObserver.disconnect(), { once: true })
 window.addEventListener(
   'keydown',
   (e) => {

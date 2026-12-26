@@ -1,4 +1,3 @@
-import { ceiling, GiB } from './memory'
 import {
   actions,
   bound,
@@ -8,13 +7,11 @@ import {
   prefs,
   presets,
   ram,
-  request,
   type Action,
   type Prefs,
   type Status,
 } from './shared'
 const paths: Record<string, string> = {
-  shield: 'M12 2 3 6v6q0 6 9 10 9-4 9-10V6z M8 12l3 3 5-6',
   back: 'M11 5 2 12l9 7z M21 5l-9 7 9 7z',
   forward: 'M3 5l9 7-9 7z M13 5l9 7-9 7z',
   pause: 'M7 5v14M17 5v14',
@@ -61,44 +58,22 @@ const check = (key: string, name: string, value: boolean) =>
 
 export async function settings(root: HTMLElement) {
   const p = await prefs()
-  const protection = await request('protection').catch(() => ({}))
-  const maximum = ceiling(protection.info)
-  const limit = protection.current ?? maximum
-  const amount =
-    limit >= GiB
-      ? (limit / GiB).toFixed(1) + ' GiB'
-      : limit >= 1024 ** 2
-        ? Math.floor(limit / 1024 ** 2) + ' MiB'
-        : Math.floor(limit / 1024) + ' KiB'
-  const warning = protection.limited
-    ? 'Memory protection shortened rewind history.'
-    : !protection.info
-      ? 'RAM detection unavailable. Using a fallback limit.'
-      : limit < maximum
-        ? 'Shared limit reduced while available RAM is low.'
-        : ''
   const field = (id: keyof Prefs, label: string) =>
     `<label class="block">${label}<input data-key="${id}" value="${esc(p[id])}" maxlength="180"></label>`
   const select = (id: keyof Prefs, label: string, items: (string | number)[], names?: string[]) =>
     `<label class="row"><span>${label}</span><select data-key="${id}">${options(items, p[id], names)}</select></label>`
   root.innerHTML = `<section role="group" aria-labelledby="rewind-title"><h2 id="rewind-title">Available rewind window</h2>
     <p>A longer rewind window uses more RAM per stream.</p>
-    <div class="protection">${icon('shield')} Automatic memory protection · ${amount} shared limit</div>
-    ${warning ? '<p class="memory-warning" role="status">' + warning + '</p>' : ''}
     <div class="choices">${presets.map((s) => `<button data-seconds="${s}">${icon('check')}<small></small>${duration(s)}</button>`).join('')}
     <label class="time-entry"><span class="custom-label"><small id="custom-ram" aria-live="polite"></small>Custom time</span>
       <input aria-label="Custom time in seconds" aria-describedby="custom-ram" type="number" min="5" max="3600" data-key="window" placeholder="Enter"> seconds</label>
     </div>
-    <label class="row estimate"><span>RAM Estimates based on this stream bitrate</span><span><input aria-label="Estimated bitrate" type="number" min="0.01" max="1000" step="any" data-key="mbps" value="${p.mbps}"> Mbps</span></label>
+    <label class="row estimate"><span>RAM Estimates based on this stream bitrate</span><span><input aria-label="Estimated bitrate in Kbps" type="number" min="1000" max="1000000" step="1000" data-key="kbps" value="${p.kbps}"> Kbps</span></label>
     </section>
     <section><h2>Recording</h2>
     ${select('auto', 'Start automatically', ['all', 'list', 'manual'], ['Every stream', 'Listed channels', 'Manual'])}
     <div id="manual" hidden><button type="button" class="wide" id="record">Start recording</button></div>
     <div id="channels" hidden>${field('channels', 'Channels, separated by commas')}</div>
-    ${check('source', 'Always record highest quality', p.source)}
-    <p>Switches Twitch playback to its highest listed quality. Uses more bandwidth.</p>
-    ${check('fallback', 'Allow video recorder fallback', p.fallback)}
-    <p>Re-encodes the video when original packets are unavailable. Uses more CPU or GPU.</p>
     ${select('ads', 'Detected ads', ['skip', 'include', 'split'], ['Skip & join', 'Include', 'Reset on return'])}
     </section><section><h2>Replay controls</h2>
     ${select('step', 'Seek interval', [2, 5, 10, 15, 20, 30, 60], ['2 sec', '5 sec', '10 sec', '15 sec', '20 sec', '30 sec', '1 min'])}
@@ -126,12 +101,12 @@ export async function settings(root: HTMLElement) {
   const customRam = root.querySelector<HTMLElement>('#custom-ram')!
   const updateCustomRam = () => {
     customRam.textContent =
-      seconds.value && seconds.validity.valid ? '~' + ram(seconds.valueAsNumber, p.mbps) : ''
+      seconds.value && seconds.validity.valid ? '~' + ram(seconds.valueAsNumber, p.kbps) : ''
   }
   const rates = () => {
     updateCustomRam()
     for (const b of root.querySelectorAll<HTMLElement>('[data-seconds]'))
-      b.querySelector('small')!.textContent = '~' + ram(Number(b.dataset.seconds), p.mbps)
+      b.querySelector('small')!.textContent = '~' + ram(Number(b.dataset.seconds), p.kbps)
   }
   const record = root.querySelector<HTMLButtonElement>('#record')!
   const manual = async () => {
@@ -180,10 +155,21 @@ export async function settings(root: HTMLElement) {
   }
   sync()
   if (p.auto === 'manual') void manual()
-  const bitrate = root.querySelector<HTMLInputElement>('[data-key=mbps]')!
+  const bitrate = root.querySelector<HTMLInputElement>('[data-key=kbps]')!
+  bitrate.onkeydown = (e) => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+    e.preventDefault()
+    const base = Number.isFinite(bitrate.valueAsNumber) ? Math.round(bitrate.valueAsNumber) : p.kbps
+    const next = bound(base + (e.key === 'ArrowUp' ? 1000 : -1000), 1, 1000000)
+    bitrate.value = String(next)
+    p.kbps = next
+    rates()
+    void chrome.storage.local.set({ settings: p })
+  }
   bitrate.oninput = () => {
-    if (!bitrate.value || !bitrate.validity.valid) return
-    p.mbps = bitrate.valueAsNumber
+    const v = bitrate.valueAsNumber
+    if (!Number.isFinite(v) || v < 1 || v > 1000000) return
+    p.kbps = Math.round(v)
     rates()
     void chrome.storage.local.set({ settings: p })
   }
@@ -195,8 +181,8 @@ export async function settings(root: HTMLElement) {
       sync()
       return
     }
-    if (key === 'mbps') {
-      bitrate.value = String(p.mbps)
+    if (key === 'kbps') {
+      bitrate.value = String(p.kbps)
       rates()
       return
     }

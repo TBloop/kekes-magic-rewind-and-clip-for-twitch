@@ -9,13 +9,11 @@ export type Action = keyof typeof labels
 export const actions = Object.keys(labels) as Action[]
 export const defaults = {
   window: 90,
-  mbps: 6,
+  kbps: 6000,
   ffz: true,
   step: 5,
   auto: 'all',
   channels: '',
-  source: false,
-  fallback: true,
   ads: 'skip',
   filename: '{channel}_{time}_{quality}',
   notify: true,
@@ -47,7 +45,6 @@ export type Status = Stats & {
   active: boolean
   replay: boolean
   editing: boolean
-  source: string
 }
 export type Meta = { channel: string; title: string; category: string }
 export type Compression = {
@@ -74,7 +71,7 @@ export type Raw = {
   key: string
   data: ArrayBuffer
   offset: number
-  mode: 'Original' | 'Encoded'
+  mode: 'Original'
   clock?: number
 }
 export const empty: Stats = { start: 0, end: 0, bytes: 0, quality: '', audio: false, gaps: 0, mode: '' }
@@ -83,7 +80,7 @@ export const rewindSeconds = (value: number) =>
 export const presets = [15, 30, 45, 60, 90, 120, 180, 300, 600, 900, 1200, 1800]
 export const duration = (s: number) =>
   s < 60 ? s + ' sec' : Number((s / 60).toFixed(2)) + (s === 60 ? ' minute' : ' minutes')
-export const ram = (s: number, mbps = defaults.mbps) => size(s * mbps * 125000)
+export const ram = (s: number, kbps = defaults.kbps) => size(s * kbps * 125)
 export const size = (n: number) =>
   n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + ' MB'
 export const clock = (n: number) =>
@@ -134,13 +131,19 @@ export const enabled = (p: Prefs, channel: string) =>
       .split(/[\s,]+/)
       .includes(channel))
 export async function prefs(): Promise<Prefs> {
-  const { settings } = (await chrome.storage.local.get('settings')) as { settings?: Prefs }
+  const { settings } = (await chrome.storage.local.get('settings')) as {
+    settings?: Partial<Prefs> & { mbps?: number }
+  }
   const current = { ...defaults, keys: { ...defaults.keys } }
   for (const key of Object.keys(defaults) as (keyof Prefs)[]) {
     if (key !== 'keys' && settings?.[key] !== undefined) Object.assign(current, { [key]: settings[key] })
   }
+  if (settings?.kbps === undefined && typeof settings?.mbps === 'number' && Number.isFinite(settings.mbps)) {
+    current.kbps = Math.round(bound(settings.mbps * 1000, 1, 1000000))
+  }
   for (const action of actions) current.keys[action] = settings?.keys?.[action] ?? defaults.keys[action]
   current.window = rewindSeconds(current.window)
+  current.kbps = Number.isFinite(current.kbps) ? Math.round(bound(current.kbps, 1, 1000000)) : defaults.kbps
   return current
 }
 export async function request(op: string, fields: Record<string, unknown> = {}) {

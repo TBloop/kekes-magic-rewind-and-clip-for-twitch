@@ -26,7 +26,7 @@
 }
 .dock {
   position: absolute;
-  bottom: 54px;
+  bottom: calc(54px + var(--cut-bottom, 0px));
   left: 16px;
   max-width: calc(100% - 32px);
   border-radius: 9px;
@@ -153,6 +153,27 @@
 .volume input:is(:hover, :focus-visible)::-webkit-slider-thumb {
   background: #d7bfff;
 }
+.volume input::-moz-range-track {
+  height: 4px;
+  border-radius: 4px;
+  background: #60606b;
+}
+.volume input::-moz-range-progress {
+  height: 4px;
+  border-radius: 4px;
+  background: #b384ff;
+}
+.volume input::-moz-range-thumb {
+  border: 0;
+  background: #f5f3ff;
+  width: 12px;
+  height: 12px;
+  border-radius: 100%;
+  box-shadow: 0 1px 3px #0007;
+}
+.volume input:is(:hover, :focus-visible)::-moz-range-thumb {
+  background: #d7bfff;
+}
 .position {
   justify-content: flex-end;
 }
@@ -189,7 +210,7 @@
 }
 .dock.editing {
   right: 16px;
-  bottom: 12px;
+  bottom: calc(12px + var(--cut-bottom, 0px));
   background: #101014;
   border: 1px solid #3a3943;
   box-shadow: 0 8px 28px #0008;
@@ -394,7 +415,7 @@
     left: 6px;
     right: 6px;
     max-width: none;
-    bottom: 4px;
+    bottom: calc(4px + var(--cut-bottom, 0px));
   }
   .dock.editing .transport {
     padding: 5px;

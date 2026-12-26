@@ -39,7 +39,7 @@ try {
     return p
   }
   const a = await open('example'),
-    b = await open('encoded'),
+    b = await open('second'),
     c = await open('worker')
   const menu = await ctx.newPage()
   await menu.setViewportSize({ width: 400, height: 590 })
@@ -83,10 +83,10 @@ try {
   assert.equal(await menu.locator('nav,[data-cmd=pin]').count(), 0)
   assert(await menu.locator('[data-key=ffz]').isChecked())
   const estimate = menu.locator('[data-seconds="90"] small')
-  const rate = menu.locator('[data-key=mbps]')
-  await rate.fill('12.5')
+  const rate = menu.locator('[data-key=kbps]')
+  await rate.fill('12500')
   assert.equal(await estimate.textContent(), '~141 MB')
-  await rate.fill('6')
+  await rate.fill('6000')
   assert.equal(await estimate.textContent(), '~68 MB')
   await menu.screenshot({ path: resolve(folder, 'settings.png') })
   await menu.getByRole('button', { name: '1.5 minutes' }).click({ timeout: 2000 })
@@ -101,7 +101,7 @@ try {
     r.some((t) => t.status.channel === 'example' && t.status.end > 5 && t.status.audio),
   )
   const first = rows.find((t) => t.status.channel === 'example')
-  const second = rows.find((t) => t.status.channel === 'encoded')
+  const second = rows.find((t) => t.status.channel === 'second')
   const run = (command, id = first.id) =>
     menu.evaluate(({ command, id }) => chrome.tabs.sendMessage(id, { op: 'action', command }), {
       command,
@@ -156,16 +156,10 @@ try {
   console.log('Recovered', await streams())
   await run('clip')
   await run('export')
-  await until(
-    (r) => r.some((t) => t.status.channel === 'encoded' && t.status.end > 1 && t.status.audio),
-    9000,
-  )
-  await run('clip', second.id)
-  console.log('Fallback', await run('export', second.id))
   const all = await exportsForTest(menu)
-  assert.equal(all.length, 3)
-  for (const item of all.slice(1)) console.log('Saved duration', inspectExport(item).duration)
-  console.log('Three successful exports, no duplicate database or temporary download references')
+  assert.equal(all.length, 2)
+  console.log('Saved duration', inspectExport(all[1]).duration)
+  console.log('Two successful exports, no duplicate database or temporary download references')
   await a.evaluate(() => history.pushState({}, '', '/another_channel'))
   await until((r) => r.some((t) => t.status.channel === 'another_channel' && !t.status.end))
   // Operate the popup while the Twitch fixture is the focused tab.

@@ -36,7 +36,6 @@ try {
   }
   const menu = await ctx.newPage()
   await menu.goto(new URL('popup.html', worker.url()).href)
-  await menu.getByLabel('Always record highest quality').check()
   await page.bringToFront()
   const request = (op, fields = {}) =>
     menu.evaluate(async (m) => (await chrome.runtime.sendMessage({ to: 'background', ...m })).value, {
@@ -49,7 +48,7 @@ try {
     const row = (await request('streams'))?.[0]
     if (!row) continue
     const s = row.status
-    console.log(s.phase, s.quality, s.audio, Math.round(s.start), Math.round(s.end), s.bytes, s.source)
+    console.log(s.phase, s.quality, s.audio, Math.round(s.start), Math.round(s.end), s.bytes)
     if (s.end > (long ? 95 : 7) && s.audio) {
       if (long && Math.abs(s.end - s.start - 90) > 0.01) throw Error('Incorrect buffer length')
       await page.keyboard.press('Alt+ArrowLeft')

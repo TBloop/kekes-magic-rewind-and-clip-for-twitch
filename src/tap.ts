@@ -9,6 +9,49 @@ if (typeof MediaSource !== 'undefined' && typeof SourceBuffer !== 'undefined') {
   const add = MediaSource.prototype.addSourceBuffer
   const append = SourceBuffer.prototype.appendBuffer
   let n = 0
+  // In Firefox, passing a TypedArray from MAIN to ISOLATED via CustomEvent hits
+  // Xray restrictions. Use a private MessagePort with transferable ArrayBuffers.
+  type Packet = { url: string; key: string; offset: number; bytes: Uint8Array }
+  let tapPort: MessagePort | undefined
+  const early: Packet[] = []
+  const isInitPacket = (b: Uint8Array) =>
+    b.length >= 8 && b.length < 1024 * 1024 && ['ftyp', 'moov'].includes(String.fromCharCode(...b.subarray(4, 8)))
+  const sendPacket = (url: string, key: string, offset: number, bytes: Uint8Array) => {
+    if (tapPort) {
+      try {
+        tapPort.postMessage({ url, key, offset, bytes }, [bytes.buffer])
+        return
+      } catch {
+        tapPort = undefined
+      }
+    }
+    if (early.length >= 32) {
+      const drop = early.findIndex((p) => !isInitPacket(p.bytes))
+      early.splice(drop >= 0 ? drop : 0, 1)
+    }
+    early.push({ url, key, offset, bytes })
+  }
+  if (__FIREFOX__) {
+    window.addEventListener(
+      'message',
+      (event) => {
+        if (event.source !== window || event.data?.twrConnect !== true || !event.ports?.[0]) return
+        event.stopImmediatePropagation()
+        tapPort?.close()
+        tapPort = event.ports[0]
+        for (const item of early.splice(0)) {
+          try {
+            tapPort.postMessage(item, [item.bytes.buffer])
+          } catch {
+            tapPort = undefined
+            break
+          }
+        }
+      },
+      true,
+    )
+    window.dispatchEvent(new Event('twr:tap-ready'))
+  }
   URL.createObjectURL = function (obj) {
     const url = create.call(this, obj)
     if (obj instanceof MediaSource) sources.set(obj, url)
@@ -105,17 +148,21 @@ if (typeof MediaSource !== 'undefined' && typeof SourceBuffer !== 'undefined') {
               (videos.length === 1 && !handleWorkers.has(videos[0].srcObject!) ? videos[0] : undefined)
             if (!v) return
             if (!keys.has(data.key)) keys.set(data.key, 's' + ++n)
-            v.dispatchEvent(
-              new CustomEvent('twr:mp4-v1', {
-                bubbles: true,
-                detail: {
-                  key: keys.get(data.key),
-                  bytes: data.bytes,
-                  offset: data.offset,
-                  url: 'blob:' + location.origin + '/worker',
-                },
-              }),
-            )
+            if (__FIREFOX__) {
+              sendPacket('blob:' + location.origin + '/worker', keys.get(data.key)!, data.offset, data.bytes)
+            } else {
+              v.dispatchEvent(
+                new CustomEvent('twr:mp4-v1', {
+                  bubbles: true,
+                  detail: {
+                    key: keys.get(data.key),
+                    bytes: data.bytes,
+                    offset: data.offset,
+                    url: 'blob:' + location.origin + '/worker',
+                  },
+                }),
+              )
+            }
           }
         },
         true,
@@ -135,15 +182,22 @@ if (typeof MediaSource !== 'undefined' && typeof SourceBuffer !== 'undefined') {
       const info = buffers.get(this)
       const url = info && sources.get(info.owner)
       if (url && input.byteLength > 0 && input.byteLength <= 48 * 1024 * 1024) {
-        const bytes = ArrayBuffer.isView(input)
-          ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
-          : new Uint8Array(input)
-        // Synchronous event. The isolated side copies accepted data before this call returns.
-        window.dispatchEvent(
-          new CustomEvent('twr:mp4-v1', {
-            detail: { url, key: info!.key, offset: this.timestampOffset, bytes },
-          }),
-        )
+        if (__FIREFOX__) {
+          const bytes = ArrayBuffer.isView(input)
+            ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength).slice()
+            : new Uint8Array(input).slice()
+          sendPacket(url, info!.key, this.timestampOffset, bytes)
+        } else {
+          const bytes = ArrayBuffer.isView(input)
+            ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+            : new Uint8Array(input)
+          // Synchronous event. The isolated side copies accepted data before this call returns.
+          window.dispatchEvent(
+            new CustomEvent('twr:mp4-v1', {
+              detail: { url, key: info!.key, offset: this.timestampOffset, bytes },
+            }),
+          )
+        }
       }
     } catch {
       /* Observation must never break playback. */
@@ -173,7 +227,7 @@ document.addEventListener(
       release: c.release.value,
       gain: video._ffz_gain?.gain.value ?? 1,
     }
-    video.dispatchEvent(new CustomEvent('twr:compressor', { detail }))
+    video.dispatchEvent(new CustomEvent('twr:compressor', { detail: JSON.stringify(detail) }))
   },
   true,
 )

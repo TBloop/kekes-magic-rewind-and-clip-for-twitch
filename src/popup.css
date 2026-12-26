@@ -144,6 +144,11 @@ section h2 + p {
   color: var(--dim);
   font-size: 12px;
   min-height: 53px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.time-entry:not(.custom):hover {
+  background: #272736;
 }
 .custom-label small:empty {
   display: none;

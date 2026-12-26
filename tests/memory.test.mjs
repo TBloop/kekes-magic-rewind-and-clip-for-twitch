@@ -46,6 +46,8 @@ test('RAM warning threshold triggers at 1+ hour only when exceeding 10% of syste
 test('default keybindings and rewind window bounds', () => {
   assert.equal(defaults.keys.back, 'Shift+J')
   assert.equal(defaults.keys.forward, 'Shift+L')
+  assert.equal(defaults.keys.live, 'Shift+End')
+  assert.equal(defaults.keys.clip, 'Shift+C')
   assert.equal(defaults.keys.saveAll, 'Shift+S')
   assert.equal(rewindSeconds(Infinity), 120)
   assert.equal(rewindSeconds(100000), 7200)

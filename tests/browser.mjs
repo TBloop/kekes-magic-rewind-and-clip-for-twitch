@@ -148,7 +148,7 @@ try {
   console.log('Default Shift+J/L and remapped key ignore chat inputs and rewind only the focused stream')
   await a.screenshot({ path: resolve(folder, 'player.png'), clip: { x: 0, y: 0, width: 800, height: 450 } })
   await sleep(750)
-  await a.keyboard.press('Alt+c')
+  await a.keyboard.press('Shift+C')
   await until((r) => r.some((t) => t.id === first.id && t.status.editing))
   const worker = ctx.serviceWorkers().find((w) => w.url().includes(id))
   await worker.evaluate(() => {

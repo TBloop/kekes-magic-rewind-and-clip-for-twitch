@@ -8,7 +8,7 @@ Rewind live Twitch streams, replay missed moments, and save MP4 clips locally wi
 
 - **Instant replay:** Rewind, skip ahead, catch up at up to 10× speed, or jump back to live.
 - **Instant full-buffer save (`Shift+S`):** Click **Save All** in the clip editor or Settings popup (or press `Shift+S` anytime) to auto-save the entire buffered history straight to Downloads as a keyframe-aligned lossless MP4 (stitching automatically if a quality change occurred, and applying FFZ audio compression if enabled).
-- **In-player clip editor:** Click the purple rewind icon beside Twitch’s Clip button (or press `Alt+C`). A gold marker marks where you opened the editor; drag the purple handles to trim, preview on a loop, and click **Save clip** to export an MP4.
+- **In-player clip editor:** Click the purple rewind icon beside Twitch’s Clip button (or press `Shift+C`). A gold marker marks where you opened the editor; drag the purple handles to trim, preview on a loop, and click **Save clip** to export an MP4.
 - **Customizable buffer:** 2 minutes by default (configurable from 5 seconds up to 2 hours, with quick presets or a custom time in seconds, minutes, or hours), with automatic, channel-specific, or manual recording.
 - **FFZ audio compressor support:** Optionally applies your active FrankerFaceZ compressor settings to clip previews and exports.
 - **Privacy-first & open source:** No telemetry, tracking, data collection, external servers, or unnecessary permissions. Everything runs locally on your device. See [PRIVACY.md](PRIVACY.md).
@@ -25,11 +25,11 @@ Rewind live Twitch streams, replay missed moments, and save MP4 clips locally wi
 
 | Action | Default shortcut |
 | --- | --- |
-| Open clip editor | `Alt+C` |
+| Open clip editor | `Shift+C` |
 | Save full buffer | `Shift+S` |
 | Rewind 5 seconds | `Shift+J` |
 | Forward 5 seconds | `Shift+L` |
-| Return to live | `Alt+End` |
+| Return to live | `Shift+End` |
 
 Shortcuts only work inside a focused Twitch tab and are ignored while typing in chat or other inputs (so external chat apps like Chatterino are never affected). They can be customized in **Settings → Keyboard shortcuts**. Rewind history starts when buffering begins and clears when the tab is refreshed, closed, or navigated away.
 

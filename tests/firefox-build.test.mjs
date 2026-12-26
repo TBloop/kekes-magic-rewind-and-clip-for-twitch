@@ -43,6 +43,9 @@ test('Firefox build produces a valid MV3 package separate from Chromium dist', (
   assert(popup.includes('Actual Current RAM Usage:'))
   assert(popup.includes('Shift+J'))
   assert(popup.includes('Shift+L'))
+  assert(popup.includes('Shift+End'))
+  assert(popup.includes('Shift+C'))
+  assert(popup.includes('Shift+S'))
 
   // Verify Firefox MessagePort bridge was compiled into tap.js and content.js
   const tap = readFileSync(join(dir, 'tap.js'), 'utf8')

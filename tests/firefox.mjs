@@ -260,8 +260,8 @@ try {
   assert.equal(afterRewind.originalMuted, true, 'Playback did not mount/mute original video on Shift+J')
   assert.equal(afterRewind.hasClipInControls, false, 'Clip button should move out of Twitch controls into replay bar')
 
-  // Test 2: Alt+C opens the clip editor, then click "Move clip selector here" to trigger ClipRender + FFZ Opus loop preview!
-  await pressAlt('c')
+  // Test 2: Shift+C opens the clip editor, then click "Move clip selector here" to trigger ClipRender + FFZ Opus loop preview!
+  await pressShift('c')
   await sleep(800)
 
   // Click "Move clip selector here" inside the 800x450 player dock

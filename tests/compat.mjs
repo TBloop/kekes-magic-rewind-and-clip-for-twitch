@@ -135,7 +135,7 @@ try {
   if (process.argv.includes('--editor')) {
     const { rect, read, drag, speed, click } = await controls(ctx, page)
     assert.equal((await rect('.track')).width, 0)
-    await page.keyboard.press('Alt+c')
+    await page.keyboard.press('Shift+C')
     await until((s) => s.editing && s.replay)
     const point = await read('#point', 'el.textContent')
     const width = (await rect('.track')).width
@@ -191,14 +191,14 @@ try {
     assert.deepEqual(await speed(10), [10, 10])
     await wait(400)
     assert((await status()).replay)
-    await page.keyboard.press('Alt+End')
+    await page.keyboard.press('Shift+End')
     await until((s) => !s.replay && s.editing, 8000)
     assert.equal(await read('.listen select', 'el.value'), '1')
     await page.keyboard.press('Escape')
     await until((s) => !s.replay && !s.editing)
     console.log('Live clip loop, 10x, return to live and Cancel passed')
   } else {
-    await page.keyboard.press('Alt+End')
+    await page.keyboard.press('Shift+End')
     await until((s) => !s.replay)
   }
   await page.keyboard.press('Shift+ArrowLeft')

@@ -55,7 +55,7 @@ try {
       await page.waitForTimeout(1600)
       const after = (await request('streams'))[0].status
       console.log('Replay', after.replay, after.position)
-      await page.keyboard.press('Alt+End')
+      await page.keyboard.press('Shift+End')
       if (after.replay && after.position > Math.max(0, s.end - 10) && after.position < s.end - 2) {
         success = true
         break

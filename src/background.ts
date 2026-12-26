@@ -1,4 +1,21 @@
-import { filename, message, prefs, type Status } from './shared'
+import { defaults, filename, message, prefs, type Status } from './shared'
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'popup-window') return
+  let emptyCustom = false
+  port.onMessage.addListener((m) => {
+    if (typeof m?.emptyCustom === 'boolean') emptyCustom = m.emptyCustom
+  })
+  port.onDisconnect.addListener(() => {
+    void chrome.runtime.lastError
+    if (!emptyCustom) return
+    void prefs().then((current) => {
+      current.window = defaults.window
+      current.customWindow = false
+      return chrome.storage.local.set({ settings: current })
+    })
+  })
+})
 
 async function readMemory() {
   try {

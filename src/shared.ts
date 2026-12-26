@@ -10,6 +10,8 @@ export type Action = keyof typeof labels
 export const actions = Object.keys(labels) as Action[]
 export const defaults = {
   window: 120,
+  customWindow: false,
+  windowUnit: 1,
   kbps: 6000,
   ffz: true,
   step: 5,
@@ -22,8 +24,8 @@ export const defaults = {
   keys: {
     back: 'Shift+J',
     forward: 'Shift+L',
-    live: 'Alt+End',
-    clip: 'Alt+C',
+    live: 'Shift+End',
+    clip: 'Shift+C',
     saveAll: 'Shift+S',
   } as Record<Action, string>,
 }
@@ -165,6 +167,17 @@ export async function prefs(): Promise<Prefs> {
   }
   for (const action of actions) current.keys[action] = settings?.keys?.[action] ?? defaults.keys[action]
   current.window = rewindSeconds(current.window)
+  current.customWindow =
+    typeof settings?.customWindow === 'boolean' ? settings.customWindow : !presets.includes(current.window)
+  current.windowUnit = [1, 60, 3600].includes(Number(settings?.windowUnit))
+    ? Number(settings?.windowUnit)
+    : current.customWindow
+      ? current.window >= 3600 && current.window % 900 === 0
+        ? 3600
+        : current.window % 60 === 0
+          ? 60
+          : 1
+      : 1
   current.kbps = Number.isFinite(current.kbps) ? Math.round(bound(current.kbps, 1, 1000000)) : defaults.kbps
   return current
 }

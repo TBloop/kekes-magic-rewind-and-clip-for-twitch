@@ -1,6 +1,6 @@
 # <img src="public/128.png" width="36" height="36" alt="" align="absmiddle" /> keke's Magic Rewind and Clip for Twitch
 
-Rewind live Twitch streams, replay missed moments, and save MP4 clips locally without leaving the player — even when VODs are disabled.
+Rewind live Twitch streams, replay missed moments, and save MP4 clips locally without leaving the player - even when VODs are disabled.
 
 ![Clip editor seek bar](docs/clip-editor-v2.png)
 
@@ -57,7 +57,7 @@ Requires Chromium 148+.
 2. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and select `dist-firefox/manifest.json` (or install a signed `.xpi` / `.zip` from AMO).
 3. Refresh open Twitch tabs and pin **keke's Magic Rewind and Clip for Twitch** for quick access to Settings.
 
-Requires Firefox 140+. Independent extension — not affiliated with Twitch. Only save content you have permission to keep.
+Requires Firefox 140+. Independent extension - not affiliated with Twitch. Only save content you have permission to keep.
 
 ## Development
 

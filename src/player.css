@@ -69,6 +69,24 @@
   color: #fff;
   cursor: wait;
 }
+.dock button.secondary {
+  background: #9147ff29;
+  border: 1px solid #b384ff5c;
+  color: #efe8ff;
+  padding: 6px 11px;
+}
+.dock button.secondary:enabled:hover {
+  background: #9147ff47;
+}
+.dock button.secondary.saving {
+  background: linear-gradient(
+    to right,
+    #8739ec var(--progress, 0%),
+    #9147ff29 var(--progress, 0%)
+  );
+  color: #fff;
+  cursor: wait;
+}
 .dock button.move-here {
   background: #9147ff2e;
   border: 1px solid #b384ff66;
@@ -451,7 +469,8 @@
   .times {
     font-size: 10px;
   }
-  .finish [data-cmd='export'] {
+  .finish [data-cmd='export'],
+  .finish [data-cmd='saveAll'] {
     padding: 4px 7px;
     min-width: 0;
   }

@@ -7,6 +7,8 @@ test('Clip uses the viewed frame, including when rewound or near the buffer star
   assert.deepEqual(selectAt(15, 105, 82), { marker: 82, from: 52, to: 82 })
   assert.deepEqual(selectAt(15, 105, 15), { marker: 15, from: 15, to: 15.5 })
   assert.equal(stamp(59.96), '1:00.0')
+  assert.equal(stamp(3661.4), '1:01:01.4')
+  assert.equal(stamp(7200), '2:00:00.0')
 })
 
 test('Live growth, seeking and dragging cannot move the original clip point', () => {

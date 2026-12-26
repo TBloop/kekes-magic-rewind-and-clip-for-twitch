@@ -38,13 +38,14 @@ export function adjust(initial: Range, part: Handle, delta: number, low: number,
 
 export function stamp(seconds: number) {
   const tenths = Math.round(Math.max(seconds, 0) * 10)
-  return (
-    Math.floor(tenths / 600) +
-    ':' +
-    String(Math.floor(tenths / 10) % 60).padStart(2, '0') +
-    '.' +
-    (tenths % 10)
-  )
+  const totalSec = Math.floor(tenths / 10)
+  const h = Math.floor(totalSec / 3600)
+  const m = Math.floor((totalSec % 3600) / 60)
+  const s = totalSec % 60
+  const frac = tenths % 10
+  return h > 0
+    ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${frac}`
+    : `${m}:${String(s).padStart(2, '0')}.${frac}`
 }
 
 // Freeze the time scale when Clip opens. Time beyond the visible portion is

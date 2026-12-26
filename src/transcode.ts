@@ -31,7 +31,7 @@ export async function compatible(
   const valid = segments.filter((s) => s.blob instanceof Blob && Number.isFinite(s.duration) && s.duration > 0)
   if (!valid.length) throw Error('Invalid export job.')
   const totalDuration = valid.reduce((sum, s) => sum + s.duration, 0)
-  if (totalDuration <= 0 || totalDuration > 7210) throw Error('Invalid export job.')
+  if (totalDuration <= 0 || totalDuration > 14410) throw Error('Invalid export job.')
   signal?.throwIfAborted()
 
   const inputs: Input[] = []

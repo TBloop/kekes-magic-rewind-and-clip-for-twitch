@@ -1,5 +1,7 @@
 import { filename, message, prefs, type Status } from './shared.ts'
 
+const streamBytes = new Map<chrome.runtime.Port, number>()
+
 // Firefox MV3 runs background scripts in an event page with full DOM access
 // (Workers, Blob URLs, OfflineAudioContext, WebCodecs), replacing Chrome's
 // service worker + offscreen document split. Active rewind-buffer ports keep
@@ -7,10 +9,12 @@ import { filename, message, prefs, type Status } from './shared.ts'
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'rewind-buffer' || !port.sender?.tab) return
   const worker = new Worker(chrome.runtime.getURL('engine.js'), { type: 'module' })
+  streamBytes.set(port, 0)
   port.onMessage.addListener((m) => {
     worker.postMessage(m, m.data instanceof ArrayBuffer ? [m.data] : [])
   })
   worker.onmessage = ({ data }) => {
+    if (data.stats) streamBytes.set(port, data.stats.bytes || 0)
     try {
       port.postMessage(data)
     } catch {
@@ -26,6 +30,7 @@ chrome.runtime.onConnect.addListener((port) => {
   }
   port.onDisconnect.addListener(() => {
     void chrome.runtime.lastError
+    streamBytes.delete(port)
     worker.terminate()
   })
 })
@@ -47,7 +52,7 @@ chrome.downloads.onChanged.addListener(({ id, state }) => {
 })
 chrome.downloads.onErased.addListener((id) => settle(id, 'interrupted'))
 
-async function download(name: string, blob: Blob) {
+async function download(name: string, blob: Blob, saveAs = true) {
   const url = URL.createObjectURL(blob)
   urls.set(
     url,
@@ -59,7 +64,7 @@ async function download(name: string, blob: Blob) {
       url,
       filename: name,
       conflictAction: 'uniquify',
-      saveAs: true,
+      saveAs,
     })
     id = downloadId
     const done = new Promise<string>((resolve) => pending.set(downloadId, resolve))
@@ -99,6 +104,15 @@ async function handle(m: any, sender?: chrome.runtime.MessageSender): Promise<un
   switch (m.op) {
     case 'prepare':
       return undefined
+    case 'usage': {
+      let bytes = 0,
+        tabs = 0
+      for (const n of streamBytes.values()) {
+        bytes += n
+        if (n > 0) tabs++
+      }
+      return { bytes, tabs }
+    }
     case 'streams':
       return listStreams()
     case 'compress': {
@@ -140,9 +154,9 @@ async function handle(m: any, sender?: chrome.runtime.MessageSender): Promise<un
       return true
     }
     case 'export': {
-      const { meta, recorded, quality, blob } = m
+      const { meta, recorded, quality, blob, saveAs = true } = m
       if (!(blob instanceof Blob) || !blob.size) throw Error('Empty recording. Check your browser version.')
-      return download(filename(await prefs(), meta, recorded, quality), blob)
+      return download(filename(await prefs(), meta, recorded, quality), blob, saveAs !== false)
     }
     default:
       throw Error('Unknown replay request.')

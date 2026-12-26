@@ -1,63 +1,24 @@
-// One coordinator in the offscreen document shares these limits across workers.
 export const GiB = 1024 ** 3
-export const fallbackBudget = GiB / 4
-export const checkInterval = 10_000
+export const largeWindowSeconds = 3600
+export const ramWarningRatio = 0.1
 export type Reading = { capacity: number; availableCapacity: number }
-export function ceiling(info?: Reading) {
-  return info && Number.isFinite(info.capacity) && info.capacity > 0
-    ? Math.floor(info.capacity / 10)
-    : fallbackBudget
+
+export function estimatedBytes(seconds: number, kbps: number) {
+  return Math.max(0, seconds * kbps * 125)
 }
 
-// Shrink immediately. Leave a margin on recovery so the freed memory doesn't
-// cause the recorder to immediately fill up and trigger the same warning again.
-export function budget(info: Reading | undefined, previous: number, used: number) {
-  if (
-    !info ||
-    !Number.isFinite(info.capacity) ||
-    info.capacity <= 0 ||
-    !Number.isFinite(info.availableCapacity) ||
-    info.availableCapacity < 0
-  )
-    return Math.min(previous, fallbackBudget)
-  const max = ceiling(info)
-  const reserve = Math.min(max, 4 * GiB)
-  const free = info.availableCapacity
-  if (free < reserve / 2) return Math.floor(max / 4)
-  if (free < reserve) return Math.floor(max / 2)
-  if (previous >= max) return max
-  const room = Math.floor(free - reserve * 1.25)
-  return Math.min(max, Math.max(previous, used + Math.max(0, room)))
+export function exceedsRamThreshold(seconds: number, kbps: number, info?: Reading) {
+  if (seconds < largeWindowSeconds) return false
+  if (!info || !Number.isFinite(info.capacity) || info.capacity <= 0) return true
+  return estimatedBytes(seconds, kbps) > info.capacity * ramWarningRatio
 }
 
-export type Consumer = { bytes: number; editing: boolean }
+export function ramSharePercent(seconds: number, kbps: number, capacity: number) {
+  if (!Number.isFinite(capacity) || capacity <= 0) return 0
+  return Math.round((estimatedBytes(seconds, kbps) / capacity) * 100)
+}
 
-// Share unused space. When full, give editors three shares to each normal
-// stream's one, lending unused shares to streams that can actually use them.
-export function limits(total: number, streams: Consumer[]) {
-  let weight = 0,
-    used = 0
-  const rows = streams.map(({ bytes, editing }, index) => {
-    const w = editing ? 3 : 1
-    weight += w
-    used += bytes
-    return { index, bytes, w }
-  })
-  const room = Math.min(16 * 1024 ** 2, total / (8 * weight))
-  // Keep grants stable while everyone fits, avoiding per-stream messages
-  // on routine memory checks.
-  if (rows.every(({ bytes, w }) => bytes + room * w <= Math.floor((total * w) / weight)))
-    return rows.map(({ w }) => Math.floor((total * w) / weight))
-  if (total - used >= room * weight)
-    return rows.map(({ bytes, w }) => bytes + Math.floor(((total - used) * w) / weight))
-  // Sort by demand per share. Consumers below their fair allocation get
-  // their current footage plus some space to ingest the next fragments.
-  const result: number[] = []
-  for (const { index, bytes, w } of rows.sort((a, b) => a.bytes / a.w - b.bytes / b.w)) {
-    const grant = Math.floor(Math.min(bytes + room * w, (total * w) / weight))
-    result[index] = grant
-    total -= grant
-    weight -= w
-  }
-  return result
+export function formatSystemRam(capacity: number) {
+  const gib = capacity / GiB
+  return (gib >= 8 ? Math.round(gib) : Number(gib.toFixed(1))) + ' GB'
 }

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Input, BufferSource, MP4, EncodedPacketSink } from 'mediabunny'
 import { Ring } from '../src/media.ts'
-import { defaults, filename, channelAt, enabled, ram, duration } from '../src/shared.ts'
+import { defaults, filename, channelAt, enabled, ram, duration, hms, clock, presets } from '../src/shared.ts'
 import { sample, fragments } from './fixture.mjs'
 const data = sample(),
   chunks = fragments(data)
@@ -100,8 +100,17 @@ test('stream routing, Windows paths and presets', () => {
   assert(enabled(defaults, 'any'))
   assert(!enabled({ ...defaults, auto: 'manual' }, 'any'))
   assert(enabled({ ...defaults, auto: 'list', channels: 'this, ANY' }, 'any'))
-  assert.equal(duration(90), '1.5 minutes')
+  assert.deepEqual(presets, [15, 30, 60, 120, 300, 600, 1800, 3600, 7200])
+  assert.equal(duration(15), '15 sec')
+  assert.equal(duration(60), '1 minute')
+  assert.equal(duration(120), '2 minutes')
+  assert.equal(duration(3600), '1 hour')
+  assert.equal(duration(7200), '2 hours')
+  assert.equal(clock(90), '01:30')
+  assert.equal(clock(3665), '1:01:05')
+  assert.equal(clock(7200), '2:00:00')
   assert.equal(ram(90), '68 MB')
+  assert.equal(ram(7200), '5.40 GB')
   assert.equal(ram(90, 8500), '96 MB')
   const name = filename(
     { ...defaults, filename: '{title}' },
@@ -120,7 +129,7 @@ test('clip hides decoding preroll at sub-second handle positions', async () => {
   assert.equal(r.end, 9.25)
   await inspect(r)
 })
-test('editing holds the marker and selection until closed, bounded by byteLimit', async () => {
+test('editing holds the marker and selection until closed', async () => {
   const ring = new Ring()
   ring.seconds = 5
   for (const part of chunks.slice(0, 9)) await push(ring, part)
@@ -145,41 +154,25 @@ test('replay fragments connect on a common keyframe boundary', async () => {
   await inspect(first)
   await inspect(next)
 })
-test('byte pressure trims oldest keyframe groups with audio and grows back after recovery', async () => {
+test('hms formatting and keyframe-aligned full buffer render have zero preroll', async () => {
+  assert.equal(hms(0), '00s')
+  assert.equal(hms(45.9), '45s')
+  assert.equal(hms(90), '01m 30s')
+  assert.equal(hms(3600), '01h 00m 00s')
+  assert.equal(hms(4984), '01h 23m 04s')
   const ring = new Ring()
-  ring.seconds = 20
-  ring.editingFrom = 0
-  for (const part of chunks.slice(0, 13)) await push(ring, part)
-  const full = ring.stats()
-  ring.byteLimit = Math.floor(full.bytes / 2)
-  ring.prune()
-  const reduced = ring.stats()
-  assert(reduced.limited && reduced.start > 0 && reduced.end === full.end)
-  assert(reduced.bytes <= ring.byteLimit)
-  await inspect(await ring.render(reduced.start, reduced.end))
-  for (const part of chunks.slice(13)) {
-    await push(ring, part)
-    assert(ring.stats().bytes <= ring.byteLimit)
-  }
-  ring.editingFrom = undefined
-  ring.byteLimit = data.length * 2
-  ring.cut(true)
-  for (const part of chunks) await push(ring, part)
-  const restored = ring.stats()
-  assert.equal(restored.limited, false)
-  assert.equal(restored.end - restored.start, 20)
-  assert.equal(ring.seconds, 20)
-  assert(restored.bytes > reduced.bytes)
-})
-test('a group larger than its entire grant is discarded safely', async () => {
-  const ring = new Ring()
-  ring.byteLimit = 10
-  for (const part of chunks.slice(0, 4)) await push(ring, part)
-  assert(ring.stats().limited)
-  assert(ring.stats().bytes <= 10)
-  ring.byteLimit = data.length
-  for (const part of chunks.slice(4, 10)) await push(ring, part)
+  ring.seconds = 5
+  for (const part of chunks.slice(0, 12)) await push(ring, part)
   const s = ring.stats()
-  assert(s.audio && s.end > s.start)
-  await inspect(await ring.render(s.start, s.end))
+  const segs = await ring.renderSegments(s.start, s.end, true)
+  assert.equal(segs.length, 1)
+  const input = new Input({ source: new BufferSource(await segs[0].blob.arrayBuffer()), formats: [MP4] })
+  try {
+    const v = await input.getPrimaryVideoTrack()
+    const first = await new EncodedPacketSink(v).getFirstPacket()
+    assert.equal(first.type, 'key')
+    assert(Math.abs(first.timestamp) < 0.001, 'Aligned full buffer should start on keyframe at 0s')
+  } finally {
+    input.dispose()
+  }
 })

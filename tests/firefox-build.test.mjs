@@ -31,15 +31,18 @@ test('Firefox build produces a valid MV3 package separate from Chromium dist', (
   })
   assert.match(manifest.browser_specific_settings?.gecko?.id ?? '', /^[^@\s]+@[^@\s]+\.[^@\s]+$/)
 
-  // Verify Chromium-only offscreen & memory protection are stripped from Firefox bundles
+  // Verify Chromium-only offscreen & system.memory are stripped from Firefox bundles
   const bg = readFileSync(join(dir, 'background.js'), 'utf8')
   const popup = readFileSync(join(dir, 'popup.js'), 'utf8')
   assert(!bg.includes('chrome.offscreen'))
   assert(!bg.includes('system.memory'))
   assert(!bg.includes('protection'))
+  assert(bg.includes('usage'))
   assert(!popup.includes('Automatic memory protection'))
-  assert(!popup.includes('RAM detection unavailable'))
-  assert(!popup.includes('Memory protection shortened'))
+  assert(!popup.includes('Memory protection'))
+  assert(popup.includes('Actual Current RAM Usage:'))
+  assert(popup.includes('Shift+J'))
+  assert(popup.includes('Shift+L'))
 
   // Verify Firefox MessagePort bridge was compiled into tap.js and content.js
   const tap = readFileSync(join(dir, 'tap.js'), 'utf8')

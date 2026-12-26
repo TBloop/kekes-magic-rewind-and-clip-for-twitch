@@ -221,7 +221,7 @@ try {
   assert(state.videoTime > 3, 'Fixture video did not advance')
 
   // Helper to send trusted keyboard shortcuts via WebDriver BiDi input.performActions
-  const pressAlt = async (keyValue) => {
+  const pressMod = async (mod, keyValue) => {
     await send('input.performActions', {
       context: tab,
       actions: [
@@ -229,17 +229,19 @@ try {
           type: 'key',
           id: 'kbd',
           actions: [
-            { type: 'keyDown', value: '\uE00A' }, // Alt
+            { type: 'keyDown', value: mod },
             { type: 'keyDown', value: keyValue },
             { type: 'keyUp', value: keyValue },
-            { type: 'keyUp', value: '\uE00A' },
+            { type: 'keyUp', value: mod },
           ],
         },
       ],
     })
   }
+  const pressAlt = (keyValue) => pressMod('\uE00A', keyValue)
+  const pressShift = (keyValue) => pressMod('\uE008', keyValue)
 
-  // Test 1: Alt+ArrowLeft rewinds! (Playback.syncAudio mutes the live video and shows the replay dock)
+  // Test 1: Shift+J rewinds! (Playback.syncAudio mutes the live video and shows the replay dock)
   const beforeRewind = await evalPage(`(() => ({
     muted: document.querySelector('video').muted,
     hasClipInControls: !!document.querySelector('.player-controls__right-control-group #twr-clip'),
@@ -247,15 +249,15 @@ try {
   assert.equal(beforeRewind.muted, false, 'Live video should start unmuted before rewind')
   assert.equal(beforeRewind.hasClipInControls, true, 'Purple clip button should sit inside Twitch controls before rewind')
 
-  await pressAlt('\uE012') // ArrowLeft
+  await pressShift('j')
   await sleep(1400)
   const afterRewind = await evalPage(`(() => ({
     originalMuted: document.querySelector('video').muted,
     hasClipInControls: !!document.querySelector('.player-controls__right-control-group #twr-clip'),
     videoTime: document.querySelector('video').currentTime,
   }))()`)
-  console.log('After Alt+ArrowLeft:', afterRewind)
-  assert.equal(afterRewind.originalMuted, true, 'Playback did not mount/mute original video on Alt+ArrowLeft')
+  console.log('After Shift+J:', afterRewind)
+  assert.equal(afterRewind.originalMuted, true, 'Playback did not mount/mute original video on Shift+J')
   assert.equal(afterRewind.hasClipInControls, false, 'Clip button should move out of Twitch controls into replay bar')
 
   // Test 2: Alt+C opens the clip editor, then click "Move clip selector here" to trigger ClipRender + FFZ Opus loop preview!
@@ -328,6 +330,54 @@ try {
   console.log('After Escape:', afterClose)
   assert.equal(afterClose.originalMuted, false, 'Returning to live did not restore original video audio')
   assert.equal(afterClose.hasClipInControls, true, 'Purple clip button did not return to Twitch controls')
+
+  // Test 4: Verify Shift+J and Shift+L are ignored when typing in <input> or Twitch Slate contenteditable chat box,
+  // and Shift+L steps forward when unfocused.
+  await evalPage(`(() => {
+    const inp = document.querySelector('input')
+    inp.focus()
+    return true
+  })()`)
+  await pressShift('j')
+  await sleep(400)
+  const afterInputKey = await evalPage(`(() => document.querySelector('video').muted)()`)
+  assert.equal(afterInputKey, false, 'Shift+J must be ignored while focused in <input>')
+
+  await evalPage(`(() => {
+    const chat = document.createElement('div')
+    chat.id = 'mock-slate-chat'
+    chat.setAttribute('contenteditable', 'true')
+    chat.setAttribute('role', 'textbox')
+    chat.textContent = 'hello '
+    document.body.append(chat)
+    chat.focus()
+    return true
+  })()`)
+  await pressShift('j')
+  await pressShift('l')
+  await sleep(400)
+  const afterSlateKey = await evalPage(`(() => {
+    document.querySelector('#mock-slate-chat')?.remove()
+    return document.querySelector('video').muted
+  })()`)
+  assert.equal(afterSlateKey, false, 'Shift+J/L must be ignored while focused in contenteditable chat')
+
+  // Rewind with Shift+J, then step forward with Shift+L back to live
+  await pressShift('j')
+  await sleep(1000)
+  assert.equal(
+    await evalPage(`(() => document.querySelector('video').muted)()`),
+    true,
+    'Shift+J should enter replay outside chat',
+  )
+  await pressShift('l')
+  await sleep(800)
+  assert.equal(
+    await evalPage(`(() => document.querySelector('video').muted)()`),
+    false,
+    'Shift+L should step forward back to live',
+  )
+  console.log('Firefox Shift+J/L and chat-input protection passed')
 
   // Verify the worker is still alive and check console had zero errors!
   const { realms: afterRealms } = await send('script.getRealms', {})

@@ -1,4 +1,4 @@
-import { ClipRender } from './clip'
+import { ClipRender, ffz } from './clip'
 import { controlSelector, createClipButton } from './clip-button'
 import css from './ui.css?inline'
 import playerCss from './player.css?inline'
@@ -9,13 +9,14 @@ import {
   channelAt,
   clock,
   extensionName,
+  hms,
   message,
   prefs,
   request,
   size,
   type Result,
 } from './shared'
-import { btn, esc, icon, keyName } from './ui'
+import { btn, esc, icon, isTyping, keyName } from './ui'
 import { Playback } from './playback'
 import {
   adjust,
@@ -73,6 +74,7 @@ shadow.innerHTML = `<style>${css}${playerCss}</style>
     <div class="foot">
       <div class="times"><span id="point"></span><span id="span"></span></div>
       <div class="finish"><button data-cmd="cancel">Cancel</button>
+      <button class="secondary" data-cmd="saveAll">Save All</button>
       <button class="primary" data-cmd="export">Save clip…</button></div>
     </div>
   </div>
@@ -100,6 +102,7 @@ const leftHandle = get('.grip.left'),
   span = get('#span')
 const cmd = (id: string) => get<HTMLButtonElement>('[data-cmd="' + id + '"]')
 const saveButton = cmd('export'),
+  saveAllButton = cmd('saveAll'),
   liveButton = cmd('live'),
   moveHereButton = cmd('moveHere')
 const player = new Playback(capture, dock, paint, notice)
@@ -135,6 +138,7 @@ function syncBounds() {
 let toastTimer = 0,
   frame = 0,
   exporting = false,
+  exportMode: '' | 'clip' | 'all' = '',
   exportProgress = 0,
   exportSerial = 0,
   activeExportId = 0
@@ -154,9 +158,9 @@ type Drag = {
 }
 let drag: Drag | undefined
 
-function notice(title: string, detail = '', downloadId?: number) {
+function notice(title: string, detail = '', downloadId?: number, force = false) {
   const saved = downloadId !== undefined
-  if (!capture.p.notify && saved) return
+  if (!force && !capture.p.notify && saved) return
   toast.hidden = false
   toast.innerHTML = `<b>${saved ? icon('check') : ''}${esc(title)}</b><p>${esc(detail)}</p>
     <div class="tools">${saved ? '<button data-cmd="folder">Open folder</button>' : ''}<button data-cmd="dismiss">Dismiss</button></div>`
@@ -298,6 +302,7 @@ function closeEditor() {
     void request('cancel-compatible', { jobId: activeExportId }).catch(() => {})
     activeExportId = 0
     exporting = false
+    exportMode = ''
     exportProgress = 0
   }
   stopPreviewRequest()
@@ -327,6 +332,7 @@ async function saveClip() {
   const jobId = ++exportSerial
   activeExportId = jobId
   exporting = true
+  exportMode = 'clip'
   exportProgress = 0
   paint()
   try {
@@ -386,6 +392,101 @@ async function saveClip() {
     if (activeExportId === jobId) {
       activeExportId = 0
       exporting = false
+      exportMode = ''
+      exportProgress = 0
+      paint()
+    }
+  }
+}
+async function saveAllBuffer() {
+  if (exporting) return
+  const s = status()
+  if (!s.active) throw Error('Recording is not active on this channel.')
+  if (s.end - s.start < minLength) throw Error('Waiting for video…')
+  const meta = {
+    channel: s.channel,
+    title: textAt('[data-a-target="stream-title"]') || document.title,
+    category: textAt('[data-a-target="stream-game-link"],[data-a-target="stream-game-name"]'),
+  }
+  const recorded = Date.now()
+  const jobId = ++exportSerial
+  activeExportId = jobId
+  exporting = true
+  exportMode = 'all'
+  exportProgress = 0
+  paint()
+  try {
+    const segs = await capture.renderSegments(s.start, s.end, true)
+    if (activeExportId !== jobId) return
+    const result = {
+      start: segs[0].start,
+      end: segs.at(-1)!.end,
+      quality: segs.at(-1)!.quality,
+      audio: segs.some((seg) => seg.audio),
+      gaps: segs.reduce((sum, seg) => sum + seg.gaps, 0),
+    }
+    let outBlob = segs[0].blob
+    let reencoded = false
+    if (segs.length > 1) {
+      if (!selection) notice('Saving full buffer…', 'Stitching across quality change…')
+      try {
+        const compat: { blob: Blob; encoded: boolean } = await request('compatible', {
+          segments: segs.map((seg) => ({ blob: seg.blob, duration: seg.end - seg.start })),
+          jobId,
+        })
+        if (activeExportId !== jobId) return
+        if (compat.blob?.size) {
+          outBlob = compat.blob
+          reencoded = compat.encoded
+        }
+      } catch (e) {
+        if (activeExportId !== jobId) return
+        const cuts = (s.qualityChanges ?? [])
+          .filter((t) => t > result.start + 0.04 && t < result.end - 0.04)
+          .map((t) => stamp(t - result.start))
+        const where = cuts.length ? ` (at ${cuts.join(', ')})` : ''
+        throw Error(`Could not stitch full buffer across quality change${where}: ${message(e)}`)
+      }
+    }
+    let processed = false
+    let audioWarning = ''
+    const profile = capture.p.ffz ? ffz(capture.video) : undefined
+    if (profile && result.audio) {
+      if (!selection) notice('Saving full buffer…', 'Applying FFZ audio compressor…')
+      try {
+        const compressed: Blob = await request('compress', {
+          profile,
+          blob: outBlob,
+          duration: result.end - result.start,
+        })
+        if (activeExportId !== jobId) return
+        if (!compressed?.size) throw Error('Empty audio export')
+        outBlob = compressed
+        processed = true
+      } catch {
+        if (activeExportId !== jobId) return
+        audioWarning = 'FFZ processing unavailable · original audio'
+      }
+    }
+    if (activeExportId !== jobId) return
+    const downloadId: number = await request('export', {
+      meta,
+      recorded,
+      quality: result.quality,
+      blob: outBlob,
+      saveAs: false,
+    })
+    notice(
+      'Full buffer saved',
+      `${meta.channel} · ${hms(result.end - result.start)} · ${result.quality} · ${size(outBlob.size)}${result.audio ? '' : ' · No audio'}${result.gaps ? ' · Gap skipped' : ''}${processed ? ' · FFZ audio' : audioWarning ? ' · ' + audioWarning : ''}${reencoded ? ' · Stitched' : ' · Lossless'}`,
+      downloadId,
+      true,
+    )
+  } finally {
+    if (activeExportId === jobId) {
+      activeExportId = 0
+      exporting = false
+      exportMode = ''
       exportProgress = 0
       paint()
     }
@@ -440,6 +541,9 @@ async function action(a: string) {
       case 'export':
         await saveClip()
         break
+      case 'saveAll':
+        await saveAllBuffer()
+        break
     }
     paint()
     return { message: '' }
@@ -489,7 +593,7 @@ function paint() {
   if (editing || !capture.p.controls) clipButton.place()
   else clipButton.place(mounted, s.replay ? transport : undefined)
   clipButton.button.disabled = s.end - s.start < minLength
-  clipButton.button.title = `${extensionName} · Clip · ${clock(s.end - s.start)} available${!__FIREFOX__ && s.limited ? ' · Limited by memory protection' : ''}${capture.p.keys.clip ? ' · ' + capture.p.keys.clip : ''}`
+  clipButton.button.title = `${extensionName} · Clip · ${clock(s.end - s.start)} available${capture.p.keys.clip ? ' · ' + capture.p.keys.clip : ''}`
   if (!s.replay && !editing) return
   syncBounds()
   cmd('back').title = 'Back ' + capture.p.step + ' seconds'
@@ -591,11 +695,28 @@ function draw() {
   if (clipPoint.textContent !== point) clipPoint.textContent = point
   if (span.textContent !== times) span.textContent = times
   const pct = Math.round(bound(exportProgress, 0, 1) * 100)
-  const label = exporting ? (pct > 0 ? `Saving… ${pct}%` : 'Preparing…') : 'Save clip · ' + stamp(clip.to - clip.from)
+  const savingClip = exporting && exportMode === 'clip'
+  const savingAll = exporting && exportMode === 'all'
+  const label = savingClip
+    ? pct > 0
+      ? `Saving… ${pct}%`
+      : 'Preparing…'
+    : 'Save clip · ' + stamp(clip.to - clip.from)
   if (saveButton.textContent !== label) saveButton.textContent = label
-  saveButton.classList.toggle('saving', exporting)
-  saveButton.style.setProperty('--progress', exporting ? pct + '%' : '0%')
+  saveButton.classList.toggle('saving', savingClip)
+  saveButton.style.setProperty('--progress', savingClip ? pct + '%' : '0%')
   saveButton.disabled = expired || exporting || !!drag
+  const allLabel = savingAll
+    ? pct > 0
+      ? `Saving… ${pct}%`
+      : 'Saving all…'
+    : 'Save All ' + hms(end - start)
+  if (saveAllButton.textContent !== allLabel) saveAllButton.textContent = allLabel
+  const allTitle = `Save entire buffered history to Downloads${capture.p.keys.saveAll ? ' · ' + capture.p.keys.saveAll : ''}`
+  if (saveAllButton.title !== allTitle) saveAllButton.title = allTitle
+  saveAllButton.classList.toggle('saving', savingAll)
+  saveAllButton.style.setProperty('--progress', savingAll ? pct + '%' : '0%')
+  saveAllButton.disabled = end - start < minLength || exporting || !!drag
   const max = (end - origin).toFixed(1)
   for (const [el, t] of [
     [leftHandle, clip.from],
@@ -737,13 +858,11 @@ track.onkeydown = (e) => {
   }
   draw()
 }
-let warnedAboutMemory = false
 function scan() {
   if (!ready) return
   const channel = channelAt(location.href)
   if (channel !== lastChannel) {
     switchSrc = lastChannel && channel ? capture.video?.currentSrc || '' : ''
-    warnedAboutMemory = false
     lastChannel = channel
     lastSourceCheck = Date.now()
     closeEditor()
@@ -766,14 +885,6 @@ function scan() {
   if ((player.video || selection) && (!capture.active || !capture.stats.end)) {
     closeEditor()
     player.live()
-  }
-  if (__FIREFOX__ || !capture.stats.limited) warnedAboutMemory = false
-  else if (!warnedAboutMemory && mounted && !document.hidden && toast.hidden) {
-    warnedAboutMemory = true
-    notice(
-      'Rewind history shortened',
-      'Memory protection removed older footage. Your settings are unchanged.',
-    )
   }
   if (player.video) player.syncAudio()
   paint()
@@ -834,10 +945,11 @@ window.addEventListener(
   (e) => {
     if (
       !e.isTrusted ||
+      document.visibilityState === 'hidden' ||
       !capture.channel ||
       e.defaultPrevented ||
       e.isComposing ||
-      (e.target as Element)?.closest?.('textarea,input,select,[contenteditable],[role=textbox]')
+      isTyping(e)
     )
       return
     if (e.key === 'Escape' && selection) {
@@ -862,6 +974,9 @@ chrome.runtime.onMessage.addListener((m, _sender, respond) => {
   }
   if (m.op === 'export-progress' && exporting) {
     exportProgress = Number(m.progress) || 0
+    if (!selection && exportMode === 'all' && exportProgress > 0) {
+      notice('Saving full buffer…', `Stitching across quality change… ${Math.round(bound(exportProgress, 0, 1) * 100)}%`)
+    }
     paint()
     return
   }

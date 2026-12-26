@@ -12,11 +12,6 @@ self.onmessage = ({ data: m }) => {
         ring.seconds = rewindSeconds(m.seconds)
         ring.prune()
       }
-      if (m.type === 'budget') {
-        ring.byteLimit = m.bytes
-        if (ring.storedBytes <= ring.byteLimit) return
-        ring.prune()
-      }
       if (m.type === 'edit') {
         ring.editingFrom = m.start
         ring.prune()
@@ -30,7 +25,7 @@ self.onmessage = ({ data: m }) => {
           .catch((e) => send({ id: m.id, error: message(e) }))
       } else if (m.type === 'segments') {
         ring
-          .renderSegments(m.from, m.to)
+          .renderSegments(m.from, m.to, !!m.alignStart)
           .then((result) => send({ id: m.id, result }))
           .catch((e) => send({ id: m.id, error: message(e) }))
       } else send({ stats: ring.stats() })

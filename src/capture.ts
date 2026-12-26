@@ -313,12 +313,12 @@ export class Capture {
       this.port.postMessage({ type: 'render', from, to, id, anchor, kind })
     })
   }
-  renderSegments(from: number, to: number) {
+  renderSegments(from: number, to: number, alignStart = false) {
     return new Promise<Result[]>((resolve, reject) => {
       if (!this.port || !this.stats.end || to <= from) return reject(Error('Waiting for buffered video…'))
       const id = ++this.serial
       this.jobs.set(id, { resolve, reject })
-      this.port.postMessage({ type: 'segments', from, to, id })
+      this.port.postMessage({ type: 'segments', from, to, alignStart, id })
     })
   }
 }

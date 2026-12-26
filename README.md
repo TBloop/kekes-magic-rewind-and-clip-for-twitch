@@ -7,8 +7,9 @@ Rewind live Twitch streams, replay missed moments, and save MP4 clips locally wi
 ## Features
 
 - **Instant replay:** Rewind, skip ahead, catch up at up to 10× speed, or jump back to live.
+- **Instant full-buffer save (`Shift+S`):** Click **Save All** in the clip editor or Settings popup (or press `Shift+S` anytime) to auto-save the entire buffered history straight to Downloads as a keyframe-aligned lossless MP4 (stitching automatically if a quality change occurred, and applying FFZ audio compression if enabled).
 - **In-player clip editor:** Click the purple rewind icon beside Twitch’s Clip button (or press `Alt+C`). A gold marker marks where you opened the editor; drag the purple handles to trim, preview on a loop, and click **Save clip** to export an MP4.
-- **Customizable buffer:** 90 seconds by default (configurable from 5 to 3,600 seconds), with automatic, channel-specific, or manual recording.
+- **Customizable buffer:** 2 minutes by default (configurable from 5 seconds up to 2 hours, with quick presets or a custom time in seconds, minutes, or hours), with automatic, channel-specific, or manual recording.
 - **FFZ audio compressor support:** Optionally applies your active FrankerFaceZ compressor settings to clip previews and exports.
 - **Privacy-first & open source:** No telemetry, tracking, data collection, external servers, or unnecessary permissions. Everything runs locally on your device. See [PRIVACY.md](PRIVACY.md).
 
@@ -25,15 +26,16 @@ Rewind live Twitch streams, replay missed moments, and save MP4 clips locally wi
 | Action | Default shortcut |
 | --- | --- |
 | Open clip editor | `Alt+C` |
-| Rewind 5 seconds | `Alt+Left` |
-| Forward 5 seconds | `Alt+Right` |
+| Save full buffer | `Shift+S` |
+| Rewind 5 seconds | `Shift+J` |
+| Forward 5 seconds | `Shift+L` |
 | Return to live | `Alt+End` |
 
-Shortcuts can be customized in **Settings → Keyboard shortcuts**. Rewind history starts when buffering begins and clears when the tab is refreshed, closed, or navigated away.
+Shortcuts only work inside a focused Twitch tab and are ignored while typing in chat or other inputs (so external chat apps like Chatterino are never affected). They can be customized in **Settings → Keyboard shortcuts**. Rewind history starts when buffering begins and clears when the tab is refreshed, closed, or navigated away.
 
-## Automatic memory protection (Chromium)
+## Memory usage
 
-On Chromium browsers, the extension shares 10% of physical RAM across recording tabs (with a 256 MiB fallback if memory readings are unavailable) and monitors available memory every 10 seconds while buffers exist. When available RAM gets low, it shrinks the shared budget and expires the oldest footage first, giving an open clip editor priority. Once memory frees up, the budget recovers automatically and your chosen duration stays saved. On Firefox, buffers follow your chosen rewind duration directly.
+Rewind buffers follow your chosen rewind duration directly with no forced cap. Settings displays both per-stream RAM estimates (based on your configured bitrate) and your **Actual Current RAM Usage** summed across all active Twitch tabs. Selecting a 1-hour or longer buffer warns you before applying when it would use significant RAM (on Chromium, whenever it exceeds 10% of physical RAM; on Firefox, on every 1+ hour selection).
 
 ## Install
 

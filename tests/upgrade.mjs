@@ -67,7 +67,7 @@ try {
   await check.locator('[data-bind=back]').waitFor()
   assert.equal(await check.locator('[data-bind=back]').textContent(), 'Alt+F7')
   assert.equal(await check.locator('[data-bind=live]').textContent(), 'Unassigned')
-  assert.equal(await check.locator('[data-bind]').count(), 4)
+  assert.equal(await check.locator('[data-bind]').count(), 5)
   assert.equal(await check.locator('#shortcuts').count(), 0)
   console.log('Updated', version, 'No registered bindings. Custom and cleared in-page keys preserved.')
   const twitch = await ctx.newPage()

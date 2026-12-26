@@ -1,83 +1,17 @@
-import { message, request } from './shared.ts'
-import {
-  budget,
-  ceiling,
-  checkInterval,
-  fallbackBudget,
-  limits,
-  type Consumer,
-  type Reading,
-} from './memory.ts'
+import { message } from './shared.ts'
 
-type Stream = Consumer & { worker: Worker; limit: number; limited: boolean }
-const streams = new Set<Stream>()
-let timer: number | undefined
-let current = fallbackBudget
-let initialized = false
-let sampling = false
-function distribute() {
-  if (!streams.size) return
-  const active = [...streams]
-  const grants = limits(current, active)
-  // Reduce existing limits before granting more room to another worker.
-  for (const shrinking of [true, false]) {
-    active.forEach((stream, i) => {
-      const bytes = grants[i]
-      const reducing = bytes < stream.limit
-      if (stream.limit === bytes || shrinking !== reducing) return
-      stream.limit = bytes
-      stream.worker.postMessage({ type: 'budget', bytes })
-    })
-  }
-}
-async function sample() {
-  if (sampling) return
-  sampling = true
-  const info: Reading | undefined = await request('memory').catch(() => undefined)
-  sampling = false
-  if (!streams.size) return
-  let used = 0
-  for (const s of streams) used += s.bytes
-  current = budget(info, initialized ? current : ceiling(info), used)
-  initialized = true
-  distribute()
-}
-function attach(s: Stream) {
-  streams.add(s)
-  distribute()
-  if (timer === undefined) {
-    void sample()
-    timer = window.setInterval(sample, checkInterval)
-  }
-}
-function detach(s: Stream) {
-  if (!streams.delete(s)) return
-  if (!streams.size) {
-    clearInterval(timer)
-    timer = undefined
-    initialized = false
-    current = fallbackBudget
-  } else distribute()
-}
+const streamBytes = new Map<chrome.runtime.Port, number>()
 
 // Each content port owns its worker. Closing a tab immediately releases its in-memory packets.
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'rewind-buffer' || !port.sender?.tab) return
   const worker = new Worker('engine.js', { type: 'module' })
-  const stream: Stream = { worker, bytes: 0, editing: false, limit: -1, limited: false }
+  streamBytes.set(port, 0)
   port.onMessage.addListener((m) => {
-    if (m.type === 'data' && !streams.has(stream)) attach(stream)
-    if (m.type === 'edit') {
-      stream.editing = m.start != null
-      if (streams.has(stream)) distribute()
-    }
     worker.postMessage(m, m.data instanceof ArrayBuffer ? [m.data] : [])
   })
   worker.onmessage = ({ data }) => {
-    if (data.stats) {
-      stream.bytes = data.stats.bytes
-      stream.limited = !!data.stats.limited
-    }
+    if (data.stats) streamBytes.set(port, data.stats.bytes || 0)
     try {
       port.postMessage(data)
     } catch {
@@ -93,8 +27,8 @@ chrome.runtime.onConnect.addListener((port) => {
   }
   port.onDisconnect.addListener(() => {
     void chrome.runtime.lastError
+    streamBytes.delete(port)
     worker.terminate()
-    detach(stream)
   })
 })
 const urls = new Map<string, number>()
@@ -106,14 +40,20 @@ const compatibleJobs = new Map<number, AbortController>()
 chrome.runtime.onMessage.addListener((m, _sender, respond) => {
   if (m.to !== 'offscreen') return
   try {
+    if (m.type === 'usage') {
+      let bytes = 0,
+        tabs = 0
+      for (const n of streamBytes.values()) {
+        bytes += n
+        if (n > 0) tabs++
+      }
+      respond({ bytes, tabs })
+      return
+    }
     if (m.type === 'cancel-compatible') {
       compatibleJobs.get(m.jobId)?.abort()
       compatibleJobs.delete(m.jobId)
       respond(true)
-      return
-    }
-    if (m.type === 'protection') {
-      respond({ current: initialized ? current : undefined, limited: [...streams].some((s) => s.limited) })
       return
     }
     if (m.type === 'compress') {

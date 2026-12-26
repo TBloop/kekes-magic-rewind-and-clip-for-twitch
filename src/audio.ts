@@ -15,7 +15,7 @@ import type { Compression } from './shared'
 // Process the selected MP4 locally, never the tab's mixed sound. Offline audio
 // works even while the original Twitch player is muted under a preview.
 export async function compress(blob: Blob, profile: Compression, duration: number) {
-  if (!(blob instanceof Blob) || !Number.isFinite(duration) || duration <= 0 || duration > 7210)
+  if (!(blob instanceof Blob) || !Number.isFinite(duration) || duration <= 0 || duration > 14410)
     throw Error('Invalid audio job.')
   // Reading thousands of tiny audio/video packets from a multipart Blob can
   // delay the preview. Read normal clips once. Keep large clips file-backed.

@@ -91,13 +91,11 @@ function compatible(x: V | A, y: V | A) {
 
 export class Ring {
   seconds = 90
-  byteLimit = Infinity
-  private discardedUntil = -Infinity
   private pendingBytes = 0
   get storedBytes() {
     return this.videoBytes + this.audioBytes + this.pendingBytes
   }
-  // Hold the visible history while editing (still bounded by byteLimit memory protection).
+  // Hold the visible history while the clip editor is open.
   editingFrom?: number
   private floor(end: number) {
     const normal = end - this.seconds - this.ahead
@@ -249,19 +247,7 @@ export class Ring {
       this.videoBytes -= this.groups.shift()!.bytes
     }
     this.discardAudio(this.groups[0]?.start ?? 0)
-    // Enforce the byte grant on every append, including during editing. Drop
-    // whole keyframe groups and their audio together to keep the start playable.
-    const over = this.storedBytes > this.byteLimit
-    while (this.storedBytes > this.byteLimit && this.pending.length)
-      this.pendingBytes -= this.pending.shift()!.packet.byteLength
-    while (this.storedBytes > this.byteLimit && this.groups.length) {
-      const oldest = this.groups.shift()!
-      this.videoBytes -= oldest.bytes
-      this.discardedUntil = this.groups[0]?.start ?? oldest.end
-      this.discardAudio(this.groups[0]?.start ?? Infinity)
-    }
-    if (this.storedBytes > this.byteLimit) this.discardAudio(Infinity)
-    if (this.audioHead >= 512 || (over && this.audioHead)) {
+    if (this.audioHead >= 512) {
       this.sounds = this.sounds.slice(this.audioHead)
       this.audioHead = 0
     }
@@ -289,7 +275,6 @@ export class Ring {
       qualityChanges,
       shift: this.shift,
       bytes: this.storedBytes,
-      limited: this.discardedUntil > floor + 0.001,
       mode: g?.mode ?? '',
       gaps,
       quality: g ? String(g.v.config.codedHeight) + 'p' + (fps && fps < 300 ? Math.round(fps) : '') : '',
@@ -301,10 +286,16 @@ export class Ring {
     to: number,
     anchor = to - 0.001,
     kind: 'play' | 'clip' = 'clip',
+    alignStart = false,
   ): Promise<Result> {
     const stats = this.stats()
     if (!this.last || to <= stats.start || from >= to) throw Error('That moment is outside the buffer.')
     const end = bound(to, stats.start, stats.end)
+    let effectiveFrom = from
+    if (alignStart) {
+      const aligned = this.groups.find((g) => g.start >= from - 0.001 && g.start < end - 0.06)
+      if (aligned) effectiveFrom = aligned.start
+    }
     let first = this.groups.findLastIndex(
       (g) => g.start <= Math.max(stats.start, Math.min(anchor, end - 0.001)),
     )
@@ -314,7 +305,7 @@ export class Ring {
     // A single decoder configuration per output. Never splice incompatible resolutions.
     while (
       first > 0 &&
-      this.groups[first].start > Math.max(stats.start, from) &&
+      this.groups[first].start > Math.max(stats.start, effectiveFrom) &&
       compatible(v, this.groups[first - 1].v)
     )
       first--
@@ -329,10 +320,14 @@ export class Ring {
       last--
     const groups = this.groups.slice(first, last + 1)
     const decodeStart = groups[0].start
-    const start = kind === 'clip' ? from : decodeStart
+    const start = kind === 'clip' ? (alignStart ? decodeStart : effectiveFrom) : decodeStart
     const boundary = this.groups[last + 1]?.start
     const stop = kind === 'play' && boundary !== undefined ? boundary : Math.min(end, groups.at(-1)!.end)
-    if (kind === 'clip' && (from < stats.start - 0.04 || decodeStart > from + 0.04 || stop < to - 0.06)) {
+    if (
+      kind === 'clip' &&
+      !alignStart &&
+      (effectiveFrom < stats.start - 0.04 || decodeStart > effectiveFrom + 0.04 || stop < to - 0.06)
+    ) {
       throw Error('The selection crosses a quality change or expired video. Shorten the purple range.')
     }
     if (stop - start < 0.06) throw Error('Wait for a little more video.')
@@ -341,9 +336,18 @@ export class Ring {
     const rawVideo = groups.flatMap((g) => g.video)
     const lastVideo = rawVideo.findLastIndex((p) => p.t < stop - 0.000001)
     const video = lastVideo < 0 ? [] : rawVideo.slice(0, lastVideo + 1)
-    const audio = this.sounds
-      .slice(this.audioHead)
-      .filter((p) => p.t >= start - 0.000001 && p.t < stop - 0.000001)
+    const minT = start - 0.000001
+    const maxT = stop - 0.000001
+    let lo = this.audioHead,
+      hi = this.sounds.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (this.sounds[mid].t < minT) lo = mid + 1
+      else hi = mid
+    }
+    let aEnd = lo
+    while (aEnd < this.sounds.length && this.sounds[aEnd].t < maxT) aEnd++
+    const audio = this.sounds.slice(lo, aEnd)
     const a = audio[0]?.a
     const sound = a ? new EncodedAudioPacketSource(a.codec) : undefined
     const picture = new EncodedVideoPacketSource(v.codec)
@@ -371,6 +375,7 @@ export class Ring {
     }
     const blob = await finish()
     const durs = video
+      .slice(0, 300)
       .map((f) => f.packet.duration)
       .filter((d) => d > 0)
       .sort((a, b) => a - b)
@@ -387,22 +392,27 @@ export class Ring {
       gaps: groups.slice(1).filter((g) => g.cut).length,
     }
   }
-  async renderSegments(from: number, to: number): Promise<Result[]> {
+  async renderSegments(from: number, to: number, alignStart = false): Promise<Result[]> {
     const stats = this.stats()
     if (!this.last || to <= stats.start || from >= to) throw Error('That moment is outside the buffer.')
     if (from < stats.start - 0.04 || to > stats.end + 0.04) {
       throw Error('The selection crosses expired video. Move the purple range inside the buffer.')
     }
-    const cuts = stats.qualityChanges?.filter((t) => t > from + 0.04 && t < to - 0.04) ?? []
-    if (!cuts.length) return [await this.render(from, to, to - 0.001, 'clip')]
-    const points = [from, ...cuts, to]
+    let start = from
+    if (alignStart) {
+      const aligned = this.groups.find((g) => g.start >= from - 0.001 && g.start < to - 0.06)
+      if (aligned) start = aligned.start
+    }
+    const cuts = stats.qualityChanges?.filter((t) => t > start + 0.04 && t < to - 0.04) ?? []
+    if (!cuts.length) return [await this.render(start, to, to - 0.001, 'clip', alignStart)]
+    const points = [start, ...cuts, to]
     const results: Result[] = []
-    let cursor = from
+    let cursor = start
     for (let i = 0; i < points.length - 1; i++) {
       const a = Math.max(cursor, points[i]),
         b = points[i + 1]
       if (b - a < 0.06) continue
-      const r = await this.render(a, b, b - 0.001, 'clip')
+      const r = await this.render(a, b, b - 0.001, 'clip', alignStart && i === 0)
       results.push(r)
       cursor = r.end
     }

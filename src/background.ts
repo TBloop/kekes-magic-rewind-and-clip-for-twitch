@@ -1,16 +1,11 @@
-import { checkInterval } from './memory'
 import { filename, message, prefs, type Status } from './shared'
 
-let reading: chrome.system.memory.MemoryInfo | undefined
-let sampledAt = -Infinity
 async function readMemory() {
   try {
-    reading = await chrome.system.memory.getInfo()
+    return await chrome.system.memory.getInfo()
   } catch {
-    reading = undefined
+    return undefined
   }
-  sampledAt = performance.now()
-  return reading
 }
 
 let opening: Promise<void> | undefined
@@ -54,7 +49,7 @@ chrome.downloads.onChanged.addListener(({ id, state }) => {
 })
 chrome.downloads.onErased.addListener((id) => settle(id, 'interrupted'))
 
-async function download(name: string, blob: Blob) {
+async function download(name: string, blob: Blob, saveAs = true) {
   await prepare()
   const { url, error } = await chrome.runtime.sendMessage({ to: 'offscreen', blob })
   if (!url) throw Error(error || 'Could not create download.')
@@ -64,7 +59,7 @@ async function download(name: string, blob: Blob) {
       url,
       filename: name,
       conflictAction: 'uniquify',
-      saveAs: true,
+      saveAs,
     })
     id = downloadId
     const done = new Promise<string>((resolve) => pending.set(downloadId, resolve))
@@ -105,13 +100,20 @@ async function handle(m: any, sender?: chrome.runtime.MessageSender): Promise<un
   switch (m.op) {
     case 'memory':
       return readMemory()
-    case 'protection': {
-      const status = await chrome.runtime
-        .sendMessage({ to: 'offscreen', type: 'protection' })
-        .catch(() => undefined)
-      // Show the last shared reading. Opening Settings while idle only needs a single lookup.
-      if (!reading || (performance.now() - sampledAt >= checkInterval && !status?.current)) await readMemory()
-      return { ...status, info: reading }
+    case 'usage': {
+      const hasOffscreen =
+        (
+          await chrome.runtime.getContexts({
+            contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
+          })
+        ).length > 0
+      if (!hasOffscreen) return { bytes: 0, tabs: 0 }
+      return (
+        (await chrome.runtime.sendMessage({ to: 'offscreen', type: 'usage' }).catch(() => undefined)) ?? {
+          bytes: 0,
+          tabs: 0,
+        }
+      )
     }
     case 'prepare':
       return prepare()
@@ -159,9 +161,9 @@ async function handle(m: any, sender?: chrome.runtime.MessageSender): Promise<un
       return
     }
     case 'export': {
-      const { meta, recorded, quality, blob } = m
+      const { meta, recorded, quality, blob, saveAs = true } = m
       if (!(blob instanceof Blob) || !blob.size) throw Error('Empty recording. Check your browser version.')
-      return download(filename(await prefs(), meta, recorded, quality), blob)
+      return download(filename(await prefs(), meta, recorded, quality), blob, saveAs !== false)
     }
     default:
       throw Error('Unknown replay request.')

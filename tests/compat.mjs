@@ -121,7 +121,7 @@ try {
     )
     console.log('FFZ compressor active')
   }
-  await page.keyboard.press('Alt+ArrowLeft')
+  await page.keyboard.press('Shift+J')
   const replay = await until((s) => s.replay && s.end - s.position > 6)
   const sustained = process.argv.includes('--sustain')
   await wait(sustained ? 16500 : 1650)

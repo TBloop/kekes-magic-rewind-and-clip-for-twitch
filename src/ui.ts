@@ -1,12 +1,28 @@
 import {
+  exceedsRamThreshold,
+  formatSystemRam,
+  largeWindowSeconds,
+  ramSharePercent,
+  type Reading,
+} from './memory'
+import {
   actions,
   bound,
+  channelAt,
   duration,
+  enabled,
   extensionName,
+  hms,
   labels,
+  maxWindow,
+  message,
+  minWindow,
   prefs,
   presets,
   ram,
+  request,
+  rewindSeconds,
+  size,
   type Action,
   type Prefs,
   type Status,
@@ -23,6 +39,8 @@ const paths: Record<string, string> = {
 }
 export const icon = (id: string) =>
   `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[id]}"/></svg>`
+const cautionIcon =
+  '<svg class="caution" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2.5 20h19z"/><path d="M12 10v4"/><circle cx="12" cy="17.2" r="0.8" fill="currentColor" stroke="none"/></svg>'
 export const esc = (s: unknown) =>
   String(s ?? '')
     .replaceAll('&', '&amp;')
@@ -46,6 +64,24 @@ export function keyName(e: KeyboardEvent) {
     .filter(Boolean)
     .join('+')
 }
+const editableSelector =
+  'textarea,input,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="combobox"],[role="searchbox"]'
+export function isTyping(e: KeyboardEvent) {
+  const check = (node: EventTarget | null | undefined) => {
+    const el = node instanceof Element ? node : node instanceof Node ? node.parentElement : null
+    if (!el) return false
+    if ((el as HTMLElement).isContentEditable) return true
+    return !!el.closest(editableSelector)
+  }
+  if (check(e.target)) return true
+  if (typeof e.composedPath === 'function' && e.composedPath().some(check)) return true
+  let active: Element | null = typeof document !== 'undefined' ? document.activeElement : null
+  while (active) {
+    if (check(active)) return true
+    active = active.shadowRoot?.activeElement ?? null
+  }
+  return false
+}
 const options = (items: (string | number)[], value: unknown, names?: string[]) =>
   items
     .map(
@@ -62,13 +98,24 @@ export async function settings(root: HTMLElement) {
     `<label class="block">${label}<input data-key="${id}" value="${esc(p[id])}" maxlength="180"></label>`
   const select = (id: keyof Prefs, label: string, items: (string | number)[], names?: string[]) =>
     `<label class="row"><span>${label}</span><select data-key="${id}">${options(items, p[id], names)}</select></label>`
-  root.innerHTML = `<section role="group" aria-labelledby="rewind-title"><h2 id="rewind-title">Available rewind window</h2>
+  root.innerHTML = `<section class="quick-save">
+    <div class="save-all-wrap" id="save-all-wrap" title="Checking active tab…">
+      <button type="button" class="wide save-all-btn" id="save-all" disabled>Save All</button>
+    </div>
+    </section><section role="group" aria-labelledby="rewind-title"><h2 id="rewind-title">Available rewind window</h2>
     <p>A longer rewind window uses more RAM per stream.</p>
-    <div class="choices">${presets.map((s) => `<button data-seconds="${s}">${icon('check')}<small></small>${duration(s)}</button>`).join('')}
-    <label class="time-entry"><span class="custom-label"><small id="custom-ram" aria-live="polite"></small>Custom time</span>
-      <input aria-label="Custom time in seconds" aria-describedby="custom-ram" type="number" min="5" max="3600" data-key="window" placeholder="Enter"> seconds</label>
+    <div class="choices">${presets
+      .map(
+        (s) =>
+          `<button data-seconds="${s}"${s >= largeWindowSeconds ? ' class="large-window" title="Large rewind window — uses significant RAM per open stream tab"' : ''}><span class="mark">${icon('check')}</span><small></small>${duration(s)}${s >= largeWindowSeconds ? cautionIcon : ''}</button>`,
+      )
+      .join('')}
+    <div class="time-entry"><label class="custom-label" for="custom-window"><small id="custom-ram" aria-live="polite"></small>Custom time</label>
+      <input id="custom-window" aria-label="Custom time" aria-describedby="custom-ram" type="number" min="5" max="7200" step="1" data-key="window" placeholder="Enter">
+      <select id="window-unit" aria-label="Custom time unit"><option value="1">seconds</option><option value="60">minutes</option><option value="3600">hours</option></select></div>
     </div>
     <label class="row estimate"><span>RAM Estimates based on this stream bitrate</span><span><input aria-label="Estimated bitrate in Kbps" type="number" min="1000" max="1000000" step="1000" data-key="kbps" value="${p.kbps}"> Kbps</span></label>
+    <div class="row estimate actual-ram"><span>Actual Current RAM Usage:</span><span id="actual-ram">0 MB</span></div>
     </section>
     <section><h2>Recording</h2>
     ${select('auto', 'Start automatically', ['all', 'list', 'manual'], ['Every stream', 'Listed channels', 'Manual'])}
@@ -89,7 +136,17 @@ export async function settings(root: HTMLElement) {
     <p>Shortcuts work in the focused Twitch tab. Click a shortcut to change it or press Backspace to clear it.</p>
     <div class="keygrid">
     ${actions.map((a) => `<span id="label-${a}">${labels[a]}</span><button type="button" data-bind="${a}" id="bind-${a}" aria-labelledby="label-${a} bind-${a}">${esc(p.keys[a] || 'Unassigned')}</button>`).join('')}</div>
-    </section><div class="hint" role="status"></div>`
+    </section><div class="hint" role="status"></div>
+    <div class="modal-backdrop" id="ram-modal" role="dialog" aria-modal="true" aria-labelledby="ram-modal-title" hidden>
+      <div class="modal-card">
+        <h3 id="ram-modal-title">High RAM usage warning</h3>
+        <p id="ram-modal-body"></p>
+        <div class="modal-actions">
+          <button type="button" id="ram-cancel">Cancel</button>
+          <button type="button" class="primary" id="ram-ok">OK</button>
+        </div>
+      </div>
+    </div>`
   const hint = root.querySelector<HTMLElement>('.hint')!
   let timer = 0
   const say = (s: string) => {
@@ -98,15 +155,156 @@ export async function settings(root: HTMLElement) {
     timer = window.setTimeout(() => (hint.textContent = ''), 2600)
   }
   const seconds = root.querySelector<HTMLInputElement>('[data-key=window]')!
+  const unitSelect = root.querySelector<HTMLSelectElement>('#window-unit')!
   const customRam = root.querySelector<HTMLElement>('#custom-ram')!
+  const actualRam = root.querySelector<HTMLElement>('#actual-ram')!
+  const ramModal = root.querySelector<HTMLElement>('#ram-modal')!
+  const ramModalBody = root.querySelector<HTMLElement>('#ram-modal-body')!
+  const ramOk = root.querySelector<HTMLButtonElement>('#ram-ok')!
+  const ramCancel = root.querySelector<HTMLButtonElement>('#ram-cancel')!
+  let committedUnit = unitSelect.value
+  let confirming = false
+  const unitSeconds = () => Number(unitSelect.value) || 1
+  const syncUnitBounds = () => {
+    const u = unitSeconds()
+    seconds.min = u === 1 ? String(minWindow) : '1'
+    seconds.max = String(maxWindow / u)
+    seconds.step = '1'
+  }
+  const parseCustomSeconds = () => {
+    if (!seconds.value) return undefined
+    const v = seconds.valueAsNumber
+    if (!Number.isFinite(v)) return undefined
+    const raw = Math.round(v * unitSeconds())
+    return raw >= minWindow && raw <= maxWindow ? raw : undefined
+  }
   const updateCustomRam = () => {
-    customRam.textContent =
-      seconds.value && seconds.validity.valid ? '~' + ram(seconds.valueAsNumber, p.kbps) : ''
+    const s = parseCustomSeconds()
+    customRam.textContent = s !== undefined ? '~' + ram(s, p.kbps) : ''
   }
   const rates = () => {
     updateCustomRam()
     for (const b of root.querySelectorAll<HTMLElement>('[data-seconds]'))
       b.querySelector('small')!.textContent = '~' + ram(Number(b.dataset.seconds), p.kbps)
+  }
+  const updateActualRam = async () => {
+    try {
+      const info = (await request('usage')) as { bytes: number; tabs: number } | undefined
+      const bytes = info?.bytes ?? 0
+      const tabs = info?.tabs ?? 0
+      actualRam.textContent = bytes > 0 ? `${size(bytes)} (${tabs} ${tabs === 1 ? 'tab' : 'tabs'})` : '0 MB'
+    } catch {
+      actualRam.textContent = '0 MB'
+    }
+  }
+  const confirmLargeWindow = async (next: number): Promise<boolean> => {
+    if (next < largeWindowSeconds || next === p.window) return true
+    let info: Reading | undefined
+    if (!__FIREFOX__) {
+      info = (await request('memory').catch(() => undefined)) as Reading | undefined
+    }
+    if (!exceedsRamThreshold(next, p.kbps, info)) return true
+    const est = ram(next, p.kbps)
+    const share =
+      !__FIREFOX__ && info && Number.isFinite(info.capacity) && info.capacity > 0
+        ? ` (~${ramSharePercent(next, p.kbps, info.capacity)}% of your ${formatSystemRam(info.capacity)} RAM)`
+        : ''
+    ramModalBody.textContent = `A ${duration(next)} rewind window uses roughly ${est} per open stream tab${share}. With multiple Twitch tabs open, this can use significant RAM.`
+    ramModal.hidden = false
+    ramOk.focus()
+    return new Promise<boolean>((resolve) => {
+      let settled = false
+      const finish = (ok: boolean) => {
+        if (settled) return
+        settled = true
+        ramModal.hidden = true
+        ramOk.onclick = null
+        ramCancel.onclick = null
+        ramModal.onclick = null
+        window.removeEventListener('keydown', onKey, true)
+        resolve(ok)
+      }
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          e.stopPropagation()
+          finish(false)
+        }
+      }
+      ramOk.onclick = () => finish(true)
+      ramCancel.onclick = () => finish(false)
+      ramModal.onclick = (e) => {
+        if (e.target === ramModal) finish(false)
+      }
+      window.addEventListener('keydown', onKey, true)
+    })
+  }
+  const saveAllWrap = root.querySelector<HTMLElement>('#save-all-wrap')!
+  const saveAllBtn = root.querySelector<HTMLButtonElement>('#save-all')!
+  let savingAll = false
+  let saveAllTabId: number | undefined
+  const updateSaveAll = async () => {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+    const id = tab?.id
+    const status: Status | undefined =
+      id == null ? undefined : await chrome.tabs.sendMessage(id, { op: 'status' }).catch(() => undefined)
+    saveAllTabId = id
+    if (!status?.channel) {
+      const ch = tab?.url ? channelAt(tab.url) : ''
+      saveAllBtn.disabled = true
+      saveAllBtn.textContent = 'Save All'
+      saveAllWrap.title = ch
+        ? `Refresh Twitch tab (${ch}) to start buffering.`
+        : 'Open a live Twitch channel to save its buffer.'
+      return
+    }
+    if (!status.active) {
+      saveAllBtn.disabled = true
+      saveAllBtn.textContent = 'Save All'
+      saveAllWrap.title =
+        p.auto === 'list' && !enabled(p, status.channel)
+          ? `Current channel ${status.channel} is not in your custom recording list.`
+          : p.auto === 'manual'
+            ? `Recording is set to Manual — click Start recording ${status.channel} first.`
+            : `Recording is currently off for ${status.channel}.`
+      return
+    }
+    const buffered = status.end - status.start
+    if (buffered < 0.5) {
+      saveAllBtn.disabled = true
+      saveAllBtn.textContent = 'Save All'
+      saveAllWrap.title =
+        status.phase === 'Protected stream'
+          ? 'Cannot record a protected (DRM) stream.'
+          : status.phase === 'Playback paused'
+            ? `Playback is paused on ${status.channel} — no video buffered yet.`
+            : status.phase.startsWith('Ad break')
+              ? `Waiting for ad break to finish on ${status.channel}.`
+              : `Waiting for buffered video on ${status.channel}…`
+      return
+    }
+    const dur = hms(buffered)
+    saveAllBtn.disabled = savingAll
+    saveAllBtn.textContent = savingAll ? 'Saving All…' : 'Save All ' + dur
+    saveAllWrap.title = `Save entire ${dur} buffer from ${status.channel} to Downloads${p.keys.saveAll ? ' (' + p.keys.saveAll + ')' : ''}`
+  }
+  saveAllBtn.onclick = async () => {
+    if (savingAll || saveAllTabId == null) return
+    savingAll = true
+    saveAllBtn.disabled = true
+    saveAllBtn.textContent = 'Saving All…'
+    try {
+      const res: { message?: string } | undefined = await chrome.tabs.sendMessage(saveAllTabId, {
+        op: 'action',
+        command: 'saveAll',
+      })
+      say(res?.message || 'Full buffer saved to Downloads')
+    } catch (e) {
+      say(message(e))
+    } finally {
+      savingAll = false
+      void updateSaveAll()
+    }
   }
   const record = root.querySelector<HTMLButtonElement>('#record')!
   const manual = async () => {
@@ -122,6 +320,7 @@ export async function settings(root: HTMLElement) {
       if (id == null || !status?.channel) return
       await chrome.tabs.sendMessage(id, { op: 'action', command: 'toggle' })
       await manual()
+      void updateSaveAll()
     }
   }
   const showTime = (value: number) => {
@@ -133,17 +332,82 @@ export async function settings(root: HTMLElement) {
     }
     root.querySelector('.time-entry')!.classList.toggle('custom', custom)
   }
+  const applyWindow = async (next: number, keepCustomUnit = false) => {
+    if (confirming) return
+    const clamped = rewindSeconds(next)
+    if (clamped === p.window) {
+      sync()
+      return
+    }
+    confirming = true
+    let ok = false
+    try {
+      ok = await confirmLargeWindow(clamped)
+    } finally {
+      confirming = false
+    }
+    if (!ok) {
+      unitSelect.value = committedUnit
+      sync()
+      return
+    }
+    p.window = clamped
+    committedUnit = unitSelect.value
+    if (keepCustomUnit && !presets.includes(p.window)) {
+      seconds.value = String(Number((p.window / unitSeconds()).toFixed(2)))
+      rates()
+      showTime(p.window)
+      await chrome.storage.local.set({ settings: p })
+      say('Settings saved')
+    } else {
+      await save()
+    }
+  }
   seconds.oninput = () => {
     updateCustomRam()
-    if (!seconds.value || !seconds.validity.valid) return
-    p.window = seconds.valueAsNumber
+    const next = parseCustomSeconds()
+    if (next === undefined || next >= largeWindowSeconds) return
+    p.window = next
+    committedUnit = unitSelect.value
     showTime(p.window)
     void chrome.storage.local.set({ settings: p })
+  }
+  seconds.onkeydown = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      seconds.blur()
+    }
+  }
+  unitSelect.onchange = () => {
+    syncUnitBounds()
+    if (!seconds.value) {
+      committedUnit = unitSelect.value
+      updateCustomRam()
+      return
+    }
+    const v = seconds.valueAsNumber
+    if (!Number.isFinite(v)) {
+      unitSelect.value = committedUnit
+      sync()
+      return
+    }
+    void applyWindow(v * unitSeconds(), true)
   }
   const sync = () => {
     root.querySelector<HTMLElement>('#channels')!.hidden = p.auto !== 'list'
     root.querySelector<HTMLElement>('#manual')!.hidden = p.auto !== 'manual'
-    seconds.value = presets.includes(p.window) ? '' : String(p.window)
+    if (presets.includes(p.window)) {
+      seconds.value = ''
+      syncUnitBounds()
+    } else {
+      if (!seconds.value) {
+        unitSelect.value =
+          p.window >= 3600 && p.window % 900 === 0 ? '3600' : p.window % 60 === 0 ? '60' : '1'
+      }
+      committedUnit = unitSelect.value
+      syncUnitBounds()
+      seconds.value = String(Number((p.window / unitSeconds()).toFixed(2)))
+    }
     rates()
     showTime(p.window)
   }
@@ -151,10 +415,18 @@ export async function settings(root: HTMLElement) {
     sync()
     await chrome.storage.local.set({ settings: p })
     if (modeChanged && p.auto === 'manual') void manual()
+    setTimeout(() => void updateSaveAll(), 120)
     say('Settings saved')
   }
   sync()
   if (p.auto === 'manual') void manual()
+  void updateSaveAll()
+  void updateActualRam()
+  const poll = window.setInterval(() => {
+    void updateSaveAll()
+    void updateActualRam()
+  }, 1000)
+  window.addEventListener('unload', () => clearInterval(poll), { once: true })
   const bitrate = root.querySelector<HTMLInputElement>('[data-key=kbps]')!
   bitrate.onkeydown = (e) => {
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
@@ -177,8 +449,12 @@ export async function settings(root: HTMLElement) {
     const t = e.target as HTMLInputElement
     const key = t.dataset.key
     if (!key) return
-    if (key === 'window' && !t.value) {
-      sync()
+    if (key === 'window') {
+      if (!t.value || !Number.isFinite(t.valueAsNumber)) {
+        sync()
+        return
+      }
+      void applyWindow(t.valueAsNumber * unitSeconds())
       return
     }
     if (key === 'kbps') {
@@ -201,8 +477,7 @@ export async function settings(root: HTMLElement) {
     const t = (e.target as HTMLElement).closest('button')
     if (!t) return
     if (t.dataset.seconds) {
-      p.window = Number(t.dataset.seconds)
-      void save()
+      void applyWindow(Number(t.dataset.seconds))
     }
     const a = t.dataset.bind as Action
     if (a) {

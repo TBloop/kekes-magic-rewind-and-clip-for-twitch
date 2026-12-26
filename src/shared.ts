@@ -4,11 +4,12 @@ export const labels = {
   forward: 'Forward',
   live: 'Return to live',
   clip: 'Open clip editor',
+  saveAll: 'Save full buffer',
 }
 export type Action = keyof typeof labels
 export const actions = Object.keys(labels) as Action[]
 export const defaults = {
-  window: 90,
+  window: 120,
   kbps: 6000,
   ffz: true,
   step: 5,
@@ -19,15 +20,15 @@ export const defaults = {
   notify: true,
   controls: true,
   keys: {
-    back: 'Alt+ArrowLeft',
-    forward: 'Alt+ArrowRight',
+    back: 'Shift+J',
+    forward: 'Shift+L',
     live: 'Alt+End',
     clip: 'Alt+C',
+    saveAll: 'Shift+S',
   } as Record<Action, string>,
 }
 export type Prefs = typeof defaults
 export type Stats = {
-  limited?: boolean
   readyEnd?: number
   qualityChanges?: number[]
   start: number
@@ -75,18 +76,39 @@ export type Raw = {
   clock?: number
 }
 export const empty: Stats = { start: 0, end: 0, bytes: 0, quality: '', audio: false, gaps: 0, mode: '' }
+export const minWindow = 5
+export const maxWindow = 7200
 export const rewindSeconds = (value: number) =>
-  Number.isFinite(value) ? Math.round(bound(value, 5, 3600)) : defaults.window
-export const presets = [15, 30, 45, 60, 90, 120, 180, 300, 600, 900, 1200, 1800]
+  Number.isFinite(value) ? Math.round(bound(value, minWindow, maxWindow)) : defaults.window
+export const presets = [15, 30, 60, 120, 300, 600, 1800, 3600, 7200]
 export const duration = (s: number) =>
-  s < 60 ? s + ' sec' : Number((s / 60).toFixed(2)) + (s === 60 ? ' minute' : ' minutes')
+  s < 60
+    ? s + ' sec'
+    : s < 3600
+      ? Number((s / 60).toFixed(2)) + (s === 60 ? ' minute' : ' minutes')
+      : Number((s / 3600).toFixed(2)) + (s === 3600 ? ' hour' : ' hours')
 export const ram = (s: number, kbps = defaults.kbps) => size(s * kbps * 125)
 export const size = (n: number) =>
   n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + ' MB'
-export const clock = (n: number) =>
-  [Math.floor(Math.abs(n) / 60), Math.floor(Math.abs(n) % 60)]
-    .map((k) => String(k).padStart(2, '0'))
-    .join(':')
+export const clock = (n: number) => {
+  const total = Math.floor(Math.abs(n))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  return h > 0
+    ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+    : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
+export function hms(seconds: number) {
+  const total = Math.max(0, Math.floor(seconds))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  const pad = (n: number) => String(n).padStart(2, '0')
+  if (h > 0) return `${pad(h)}h ${pad(m)}m ${pad(s)}s`
+  if (m > 0) return `${pad(m)}m ${pad(s)}s`
+  return `${pad(s)}s`
+}
 export const bound = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x))
 const clean = (name: string) => {
   const safe = name

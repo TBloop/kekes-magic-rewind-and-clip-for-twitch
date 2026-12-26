@@ -82,24 +82,24 @@ try {
   await menu.screenshot({ path: resolve(folder, 'popup.png') })
   assert.equal(await menu.locator('nav,[data-cmd=pin]').count(), 0)
   assert(await menu.locator('[data-key=ffz]').isChecked())
-  const estimate = menu.locator('[data-seconds="90"] small')
+  const estimate = menu.locator('[data-seconds="120"] small')
   const rate = menu.locator('[data-key=kbps]')
   await rate.fill('12500')
-  assert.equal(await estimate.textContent(), '~141 MB')
+  assert.equal(await estimate.textContent(), '~188 MB')
   await rate.fill('6000')
-  assert.equal(await estimate.textContent(), '~68 MB')
+  assert.equal(await estimate.textContent(), '~90 MB')
   await menu.screenshot({ path: resolve(folder, 'settings.png') })
-  await menu.getByRole('button', { name: '1.5 minutes' }).click({ timeout: 2000 })
-  await menu.locator('[data-bind="back"]').click()
-  await menu.keyboard.press('Alt+F7')
-  await menu.waitForFunction(
-    async () => (await chrome.storage.local.get('settings')).settings.keys.back === 'Alt+F7',
-    null,
-    { timeout: 2000 },
-  )
+  await menu.getByRole('button', { name: '2 minutes' }).click({ timeout: 2000 })
+  // Wait for both remaining tabs to buffer and verify live Actual Current RAM Usage updates
   const rows = await until((r) =>
     r.some((t) => t.status.channel === 'example' && t.status.end > 5 && t.status.audio),
   )
+  await menu.waitForFunction(
+    () => /\d.*MB \(2 tabs\)$/.test(document.querySelector('main')?.shadowRoot?.querySelector('#actual-ram')?.textContent || ''),
+    null,
+    { timeout: 3000 },
+  )
+  console.log('Live Actual Current RAM Usage:', await menu.locator('#actual-ram').textContent())
   const first = rows.find((t) => t.status.channel === 'example')
   const second = rows.find((t) => t.status.channel === 'second')
   const run = (command, id = first.id) =>
@@ -109,6 +109,32 @@ try {
     })
   await a.bringToFront()
   await until((r) => r[0]?.id === first.id, 2500)
+  // Verify default Shift+J / Shift+L are ignored in BOTH standard <input> AND Twitch Slate contenteditable chat box
+  await a.locator('input').focus()
+  await a.keyboard.press('Shift+J')
+  assert(!(await streams())[0].status.replay)
+  await a.evaluate(() => {
+    const chat = document.createElement('div')
+    chat.id = 'mock-slate-chat'
+    chat.setAttribute('contenteditable', 'true')
+    chat.setAttribute('role', 'textbox')
+    chat.textContent = 'hello '
+    document.body.append(chat)
+    chat.focus()
+  })
+  await a.keyboard.press('Shift+J')
+  await a.keyboard.press('Shift+L')
+  assert(!(await streams())[0].status.replay)
+  await a.evaluate(() => document.querySelector('#mock-slate-chat')?.remove())
+  // Remap back shortcut and confirm default Shift+L forward + remapped back work cleanly outside chat
+  await menu.locator('[data-bind="back"]').click()
+  await menu.keyboard.press('Alt+F7')
+  await menu.waitForFunction(
+    async () => (await chrome.storage.local.get('settings')).settings.keys.back === 'Alt+F7',
+    null,
+    { timeout: 2000 },
+  )
+  await a.bringToFront()
   await a.locator('input').focus()
   await a.keyboard.press('Alt+F7')
   assert(!(await streams())[0].status.replay)
@@ -119,7 +145,7 @@ try {
   console.log('After rewind', before)
   assert(before.replay && before.end - before.position > 2)
   assert((await streams()).every((row) => row.id === first.id || !row.status.replay))
-  console.log('Remapped key ignores chat and rewinds only the focused stream')
+  console.log('Default Shift+J/L and remapped key ignore chat inputs and rewind only the focused stream')
   await a.screenshot({ path: resolve(folder, 'player.png'), clip: { x: 0, y: 0, width: 800, height: 450 } })
   await sleep(750)
   await a.keyboard.press('Alt+c')
@@ -156,10 +182,45 @@ try {
   console.log('Recovered', await streams())
   await run('clip')
   await run('export')
+  // Test Shift+S instant Save All auto-save to Downloads (no Save As dialog)
+  await a.bringToFront()
+  await a.keyboard.press('Shift+S')
+  for (let i = 0; i < 40 && (await exportsForTest(menu)).length < 3; i++) await sleep(200)
   const all = await exportsForTest(menu)
-  assert.equal(all.length, 2)
-  console.log('Saved duration', inspectExport(all[1]).duration)
-  console.log('Two successful exports, no duplicate database or temporary download references')
+  assert.equal(all.length, 3)
+  console.log('Saved clip duration', inspectExport(all[1]).duration, 'Save All duration', inspectExport(all[2]).duration)
+  console.log('Clip + Save All (Shift+S) exports succeeded cleanly')
+  // Verify Save All popup button is enabled on active recording tab and explains disabled state on custom list
+  await menu.waitForFunction(
+    () => {
+      const btn = document.querySelector('main')?.shadowRoot?.querySelector('#save-all')
+      return btn && !btn.disabled && /^Save All \d{2}s/.test(btn.textContent || '')
+    },
+    null,
+    { timeout: 3000 },
+  )
+  await menu.evaluate(() => {
+    const root = document.querySelector('main').shadowRoot
+    const mode = root.querySelector('[data-key=auto]')
+    mode.value = 'list'
+    mode.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await menu.waitForFunction(
+    () => {
+      const root = document.querySelector('main')?.shadowRoot
+      const btn = root?.querySelector('#save-all')
+      const wrap = root?.querySelector('#save-all-wrap')
+      return btn?.disabled && wrap?.title?.includes('not in your custom recording list')
+    },
+    null,
+    { timeout: 3000 },
+  )
+  await menu.evaluate(() => {
+    const root = document.querySelector('main').shadowRoot
+    const mode = root.querySelector('[data-key=auto]')
+    mode.value = 'all'
+    mode.dispatchEvent(new Event('change', { bubbles: true }))
+  })
   await a.evaluate(() => history.pushState({}, '', '/another_channel'))
   await until((r) => r.some((t) => t.status.channel === 'another_channel' && !t.status.end))
   // Operate the popup while the Twitch fixture is the focused tab.

@@ -51,7 +51,7 @@ try {
     console.log(s.phase, s.quality, s.audio, Math.round(s.start), Math.round(s.end), s.bytes)
     if (s.end > (long ? 95 : 7) && s.audio) {
       if (long && Math.abs(s.end - s.start - 90) > 0.01) throw Error('Incorrect buffer length')
-      await page.keyboard.press('Alt+ArrowLeft')
+      await page.keyboard.press('Shift+J')
       await page.waitForTimeout(1600)
       const after = (await request('streams'))[0].status
       console.log('Replay', after.replay, after.position)

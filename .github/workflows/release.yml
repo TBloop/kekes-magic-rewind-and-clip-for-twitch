@@ -1,0 +1,75 @@
+name: Release & Publish Stores
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.30.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Chromium & Firefox
+        run: pnpm run build:all
+
+      - name: Run unit tests
+        run: pnpm test
+
+      - name: Lint Firefox package
+        run: pnpm dlx addons-linter dist-firefox
+
+      - name: Package zip files
+        id: pkg
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          BASE="kekes-Magic-Rewind-and-Clip-for-Twitch-${VERSION}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "base=${BASE}" >> "$GITHUB_OUTPUT"
+          (cd dist && zip -r "../${BASE}-chromium.zip" .)
+          (cd dist-firefox && zip -r "../${BASE}-firefox.zip" .)
+          zip -r "${BASE}-source.zip" src public build.mjs package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json README.md PRIVACY.md LICENSE
+
+      - name: Create or update GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          BASE="${{ steps.pkg.outputs.base }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${BASE}-chromium.zip" "${BASE}-firefox.zip" --clobber
+          else
+            gh release create "$TAG" "${BASE}-chromium.zip" "${BASE}-firefox.zip" --generate-notes --title "$TAG"
+          fi
+
+      - name: Publish to Chrome, Edge, and Firefox stores
+        env:
+          CHROME_EXTENSION_ID: ${{ secrets.CHROME_EXTENSION_ID }}
+          CHROME_CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
+          CHROME_CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET }}
+          CHROME_REFRESH_TOKEN: ${{ secrets.CHROME_REFRESH_TOKEN }}
+          EDGE_PRODUCT_ID: ${{ secrets.EDGE_PRODUCT_ID }}
+          EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
+          EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
+          AMO_ADDON_ID: ${{ secrets.AMO_ADDON_ID }}
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: node scripts/publish.mjs

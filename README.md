@@ -39,13 +39,13 @@ Rewind buffers follow your chosen rewind duration directly with no forced cap. S
 
 ## Install
 
-### Chromium (Chrome, Brave, Edge)
+### Chromium (Chrome, Brave, Edge, Opera)
 
 - **Install from the Chrome Web Store:** [keke's Magic Rewind and Clip for Twitch](https://chromewebstore.google.com/detail/kekes-magic-rewind-and-cl/fjlgbamlaobhpmhndoaalceadaeilcee)
 
 Or install manually from a build or release archive:
 
-1. Open your browser’s extensions page (`chrome://extensions`, `brave://extensions`, or `edge://extensions`) and enable **Developer mode**.
+1. Open your browser’s extensions page (`chrome://extensions`, `brave://extensions`, `edge://extensions`, or `opera://extensions`) and enable **Developer mode**.
 2. Click **Load unpacked** and select the `dist` folder (or unzip a release archive first).
 3. Refresh open Twitch tabs and pin **keke's Magic Rewind and Clip for Twitch** for quick access to Settings.
 

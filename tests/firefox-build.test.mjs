@@ -25,7 +25,7 @@ test('Firefox build produces a valid MV3 package separate from Chromium dist', (
   assert.equal(manifest.message_serialization, undefined)
   assert.deepEqual(manifest.permissions, ['storage', 'downloads'])
   assert.deepEqual(manifest.background, { scripts: ['background.js'], type: 'module' })
-  assert.equal(manifest.browser_specific_settings?.gecko?.strict_min_version, '140.0')
+  assert.equal(manifest.browser_specific_settings?.gecko?.strict_min_version, '142.0')
   assert.deepEqual(manifest.browser_specific_settings?.gecko?.data_collection_permissions, {
     required: ['none'],
   })

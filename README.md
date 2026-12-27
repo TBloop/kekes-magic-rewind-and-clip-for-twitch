@@ -57,7 +57,7 @@ Requires Chromium 148+.
 2. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and select `dist-firefox/manifest.json` (or install a signed `.xpi` / `.zip` from AMO).
 3. Refresh open Twitch tabs and pin **keke's Magic Rewind and Clip for Twitch** for quick access to Settings.
 
-Requires Firefox 140+. Independent extension - not affiliated with Twitch. Only save content you have permission to keep.
+Requires Firefox 142+. Independent extension - not affiliated with Twitch. Only save content you have permission to keep.
 
 ## Development
 

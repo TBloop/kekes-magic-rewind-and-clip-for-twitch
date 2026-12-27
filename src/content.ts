@@ -16,7 +16,7 @@ import {
   size,
   type Result,
 } from './shared'
-import { btn, esc, icon, isTyping, keyName } from './ui'
+import { btn, el, icon, isTyping, keyName } from './ui'
 import { Playback } from './playback'
 import {
   adjust,
@@ -38,48 +38,79 @@ const capture = new Capture(lifetime.signal)
 const host = document.createElement('div')
 host.id = 'twr-instant-replay'
 const shadow = host.attachShadow({ mode: 'closed' })
-shadow.innerHTML = `<style>${css}${playerCss}</style>
-<div class="dock" hidden>
-  <div class="transport">
-    <div class="listen">
-      <div class="volume">${btn('mute', 'Mute', 'volume')}
-        <input type="range" min="0" max="100" step="1" aria-label="Volume">
-      </div>
-      <select aria-label="Playback speed" title="Playback speed">${[1, 1.25, 1.5, 2, 5, 10].map((n) => `<option value="${n}">${n}×</option>`).join('')}</select>
-      <button type="button" data-cmd="moveHere" class="move-here" hidden>Move clip selector here</button>
-    </div>
-    <div class="stepper">
-      ${btn('back', 'Rewind')}${btn('play', 'Play or pause', 'pause')}${btn('forward', 'Forward')}
-    </div>
-    <div class="position">
-      <span id="looping" hidden></span><span id="elapsed"></span>
-      <button data-cmd="live"><i></i>Live</button>
-    </div>
-  </div>
-  <div class="editor" hidden>
-    <div class="timeline">
-    <button class="pan older" aria-label="Show earlier video" title="Show earlier video" hidden>${icon('down')}</button>
-    <div class="track" aria-label="Clip timeline">
-      <div class="strip"></div><div class="future" hidden></div>
-      <div class="selection" data-handle="move" title="Drag to move the clip, click to seek">
-        <button class="grip left" data-handle="from" role="slider" aria-label="Clip start" title="Drag clip start"></button>
-        <button class="grip right" data-handle="to" role="slider" aria-label="Clip end" title="Drag clip end"></button>
-      </div>
-      <div class="marker"></div>
-      <div class="needle"><span role="slider" aria-label="Playback position" tabindex="0" data-handle="seek"></span></div>
-      <output hidden></output>
-    </div>
-    <button class="pan newer" aria-label="Show newer video" title="Show newer video" hidden>${icon('down')}</button>
-    </div>
-    <div class="foot">
-      <div class="times"><span id="point"></span><span id="span"></span></div>
-      <div class="finish"><button data-cmd="cancel">Cancel</button>
-      <button class="secondary" data-cmd="saveAll">Save All</button>
-      <button class="primary" data-cmd="export">Save clip…</button></div>
-    </div>
-  </div>
-</div>
-<div class="toast" role="status" hidden></div>`
+shadow.replaceChildren(
+  el('style', undefined, css + playerCss),
+  el(
+    'div',
+    { class: 'dock', hidden: true },
+    el(
+      'div',
+      { class: 'transport' },
+      el(
+        'div',
+        { class: 'listen' },
+        el(
+          'div',
+          { class: 'volume' },
+          btn('mute', 'Mute', 'volume'),
+          el('input', { type: 'range', min: 0, max: 100, step: 1, 'aria-label': 'Volume' }),
+        ),
+        el(
+          'select',
+          { 'aria-label': 'Playback speed', title: 'Playback speed' },
+          ...[1, 1.25, 1.5, 2, 5, 10].map((n) => el('option', { value: n }, n + '×')),
+        ),
+        el('button', { type: 'button', 'data-cmd': 'moveHere', class: 'move-here', hidden: true }, 'Move clip selector here'),
+      ),
+      el('div', { class: 'stepper' }, btn('back', 'Rewind'), btn('play', 'Play or pause', 'pause'), btn('forward', 'Forward')),
+      el(
+        'div',
+        { class: 'position' },
+        el('span', { id: 'looping', hidden: true }),
+        el('span', { id: 'elapsed' }),
+        el('button', { 'data-cmd': 'live' }, el('i'), 'Live'),
+      ),
+    ),
+    el(
+      'div',
+      { class: 'editor', hidden: true },
+      el(
+        'div',
+        { class: 'timeline' },
+        el('button', { class: 'pan older', 'aria-label': 'Show earlier video', title: 'Show earlier video', hidden: true }, icon('down')),
+        el(
+          'div',
+          { class: 'track', 'aria-label': 'Clip timeline' },
+          el('div', { class: 'strip' }),
+          el('div', { class: 'future', hidden: true }),
+          el(
+            'div',
+            { class: 'selection', 'data-handle': 'move', title: 'Drag to move the clip, click to seek' },
+            el('button', { class: 'grip left', 'data-handle': 'from', role: 'slider', 'aria-label': 'Clip start', title: 'Drag clip start' }),
+            el('button', { class: 'grip right', 'data-handle': 'to', role: 'slider', 'aria-label': 'Clip end', title: 'Drag clip end' }),
+          ),
+          el('div', { class: 'marker' }),
+          el('div', { class: 'needle' }, el('span', { role: 'slider', 'aria-label': 'Playback position', tabindex: 0, 'data-handle': 'seek' })),
+          el('output', { hidden: true }),
+        ),
+        el('button', { class: 'pan newer', 'aria-label': 'Show newer video', title: 'Show newer video', hidden: true }, icon('down')),
+      ),
+      el(
+        'div',
+        { class: 'foot' },
+        el('div', { class: 'times' }, el('span', { id: 'point' }), el('span', { id: 'span' })),
+        el(
+          'div',
+          { class: 'finish' },
+          el('button', { 'data-cmd': 'cancel' }, 'Cancel'),
+          el('button', { class: 'secondary', 'data-cmd': 'saveAll' }, 'Save All'),
+          el('button', { class: 'primary', 'data-cmd': 'export' }, 'Save clip…'),
+        ),
+      ),
+    ),
+  ),
+  el('div', { class: 'toast', role: 'status', hidden: true }),
+)
 const get = <T extends HTMLElement = HTMLElement>(s: string) => shadow.querySelector<T>(s)!
 const dock = get('.dock'),
   toast = get('.toast'),
@@ -162,8 +193,16 @@ function notice(title: string, detail = '', downloadId?: number, force = false) 
   const saved = downloadId !== undefined
   if (!force && !capture.p.notify && saved) return
   toast.hidden = false
-  toast.innerHTML = `<b>${saved ? icon('check') : ''}${esc(title)}</b><p>${esc(detail)}</p>
-    <div class="tools">${saved ? '<button data-cmd="folder">Open folder</button>' : ''}<button data-cmd="dismiss">Dismiss</button></div>`
+  toast.replaceChildren(
+    el('b', undefined, saved && icon('check'), title),
+    el('p', undefined, detail),
+    el(
+      'div',
+      { class: 'tools' },
+      saved && el('button', { 'data-cmd': 'folder' }, 'Open folder'),
+      el('button', { 'data-cmd': 'dismiss' }, 'Dismiss'),
+    ),
+  )
   toast.onclick = async (e) => {
     const a = (e.target as HTMLElement).closest('button')?.dataset.cmd
     if (!a) return
@@ -579,7 +618,7 @@ function displayButton(id: string, glyph: string, title: string) {
   const b = cmd(id)
   if (b.dataset.icon !== glyph) {
     b.dataset.icon = glyph
-    b.innerHTML = icon(glyph)
+    b.replaceChildren(icon(glyph))
   }
   b.title = title
   b.setAttribute('aria-label', title)

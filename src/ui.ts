@@ -38,20 +38,71 @@ const paths: Record<string, string> = {
   check: 'm4 13 5 5L20 6',
   down: 'm5 9 7 7 7-7',
 }
+const SVG_NS = 'http://www.w3.org/2000/svg'
+type Child = Node | string | number | false | null | undefined
+export function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  attrs?: Record<string, string | number | boolean | undefined>,
+  ...children: Child[]
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag)
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === false || v === undefined) continue
+      if (v === true) node.setAttribute(k, '')
+      else node.setAttribute(k, String(v))
+    }
+  }
+  for (const child of children) {
+    if (child !== false && child != null) node.append(typeof child === 'number' ? String(child) : child)
+  }
+  return node
+}
+export function svgEl(tag: string, attrs: Record<string, string | number>, ...children: Node[]): SVGElement {
+  const node = document.createElementNS(SVG_NS, tag)
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v))
+  for (const child of children) node.append(child)
+  return node
+}
 export const icon = (id: string) =>
-  `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[id]}"/></svg>`
-const cautionIcon =
-  '<svg class="caution" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2.5 20h19z"/><path d="M12 10v4"/><circle cx="12" cy="17.2" r="0.8" fill="currentColor" stroke="none"/></svg>'
-export const esc = (s: unknown) =>
-  String(s ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
+  svgEl(
+    'svg',
+    {
+      width: 18,
+      height: 18,
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': 1.9,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      'aria-hidden': 'true',
+    },
+    svgEl('path', { d: paths[id] }),
+  )
+const cautionIcon = () =>
+  svgEl(
+    'svg',
+    {
+      class: 'caution',
+      width: 11,
+      height: 11,
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': 2.2,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      'aria-hidden': 'true',
+    },
+    svgEl('path', { d: 'M12 3 2.5 20h19z' }),
+    svgEl('path', { d: 'M12 10v4' }),
+    svgEl('circle', { cx: 12, cy: 17.2, r: 0.8, fill: 'currentColor', stroke: 'none' }),
+  )
 export const btn = (id: string, title: string, glyph = id) =>
-  `<button type="button" data-cmd="${id}" title="${esc(title)}" aria-label="${esc(title)}">${icon(glyph)}</button>`
-export const logo = `<img class="logo" src="${chrome.runtime.getURL('48.png')}" alt="">`
-export const titlebar = `<div class="brand">${logo}${esc(extensionName)}</div>`
+  el('button', { type: 'button', 'data-cmd': id, title, 'aria-label': title }, icon(glyph))
+export const logo = () => el('img', { class: 'logo', src: chrome.runtime.getURL('48.png'), alt: '' })
+export const titlebar = () => el('div', { class: 'brand' }, logo(), extensionName)
 export function keyName(e: KeyboardEvent) {
   const key = e.key.length === 1 ? e.key.toUpperCase() : e.key
   if (['Control', 'Shift', 'Alt', 'Meta', 'Dead', 'Unidentified'].includes(key)) return ''
@@ -83,71 +134,188 @@ export function isTyping(e: KeyboardEvent) {
   }
   return false
 }
-const options = (items: (string | number)[], value: unknown, names?: string[]) =>
-  items
-    .map(
-      (item, i) =>
-        `<option value="${esc(item)}" ${item === value ? 'selected' : ''}>${esc(names?.[i] ?? item)}</option>`,
-    )
-    .join('')
-const check = (key: string, name: string, value: boolean) =>
-  `<label class="row"><span>${name}</span><input type="checkbox" data-key="${key}" ${value ? 'checked' : ''}></label>`
+const optionNodes = (items: (string | number)[], value: unknown, names?: string[]) =>
+  items.map((item, i) => {
+    const opt = el('option', { value: item }, names?.[i] ?? item)
+    opt.selected = item === value
+    return opt
+  })
+const check = (key: string, name: string, value: boolean) => {
+  const input = el('input', { type: 'checkbox', 'data-key': key })
+  input.checked = value
+  return el('label', { class: 'row' }, el('span', undefined, name), input)
+}
 
 export async function settings(root: HTMLElement) {
   const p = await prefs()
-  const field = (id: keyof Prefs, label: string) =>
-    `<label class="block">${label}<input data-key="${id}" value="${esc(p[id])}" maxlength="180"></label>`
+  const field = (id: keyof Prefs, label: string) => {
+    const input = el('input', { 'data-key': id, maxlength: 180 })
+    input.value = String(p[id])
+    return el('label', { class: 'block' }, label, input)
+  }
   const select = (id: keyof Prefs, label: string, items: (string | number)[], names?: string[]) =>
-    `<label class="row"><span>${label}</span><select data-key="${id}">${options(items, p[id], names)}</select></label>`
-  root.innerHTML = `<section class="quick-save">
-    <div class="save-all-wrap" id="save-all-wrap" title="Checking active tab…">
-      <button type="button" class="wide save-all-btn" id="save-all" disabled>Save All</button>
-    </div>
-    </section><section role="group" aria-labelledby="rewind-title"><h2 id="rewind-title">Available rewind window</h2>
-    <p>A longer rewind window uses more RAM per stream.</p>
-    <div class="choices">${presets
-      .map(
-        (s) =>
-          `<button data-seconds="${s}"${s >= largeWindowSeconds ? ' class="large-window" title="Large rewind window — uses significant RAM per open stream tab"' : ''}><span class="mark">${icon('check')}</span><small></small>${duration(s)}${s >= largeWindowSeconds ? cautionIcon : ''}</button>`,
-      )
-      .join('')}
-    <div class="time-entry"><label class="custom-label" for="custom-window"><small id="custom-ram" aria-live="polite"></small>Custom time</label>
-      <input id="custom-window" aria-label="Custom time" aria-describedby="custom-ram" type="number" min="5" max="7200" step="1" data-key="window" placeholder="Enter">
-      <select id="window-unit" aria-label="Custom time unit"><option value="1">seconds</option><option value="60">minutes</option><option value="3600">hours</option></select></div>
-    </div>
-    <label class="row estimate"><span>RAM Estimates based on this stream bitrate</span><span><input aria-label="Estimated bitrate in Kbps" type="number" min="1000" max="1000000" step="1000" data-key="kbps" value="${p.kbps}"> Kbps</span></label>
-    <div class="row estimate actual-ram"><span>Actual Current RAM Usage:</span><span id="actual-ram">0 MB</span></div>
-    </section>
-    <section><h2>Recording</h2>
-    ${select('auto', 'Start automatically', ['all', 'list', 'manual'], ['Every stream', 'Listed channels', 'Manual'])}
-    <div id="manual" hidden><button type="button" class="wide" id="record">Start recording</button></div>
-    <div id="channels" hidden>${field('channels', 'Channels, separated by commas')}</div>
-    ${select('ads', 'Detected ads', ['skip', 'include', 'split'], ['Skip & join', 'Include', 'Reset on return'])}
-    </section><section><h2>Replay controls</h2>
-    ${select('step', 'Seek interval', [2, 5, 10, 15, 20, 30, 60], ['2 sec', '5 sec', '10 sec', '15 sec', '20 sec', '30 sec', '1 min'])}
-    ${check('notify', 'Save notifications', p.notify)}
-    ${check('controls', 'Show purple clip button on player', p.controls)}
-    </section><section><h2>Save clips</h2>
-    ${check('ffz', 'Use FFZ compressor for clips', p.ffz)}
-    <p>When the stream’s FFZ compressor is on, apply its compression and gain to the preview and saved MP4.</p>
-    <details><summary>File naming</summary>
-    ${field('filename', 'Filename without .mp4')}
-    <p>Use {channel}, {date}, {time}, {quality}, {category} or {title}.</p></details>
-    </section><section><h2>Keyboard shortcuts</h2>
-    <p>Shortcuts work in the focused Twitch tab. Click a shortcut to change it or press Backspace to clear it.</p>
-    <div class="keygrid">
-    ${actions.map((a) => `<span id="label-${a}">${labels[a]}</span><button type="button" data-bind="${a}" id="bind-${a}" aria-labelledby="label-${a} bind-${a}">${esc(p.keys[a] || 'Unassigned')}</button>`).join('')}</div>
-    </section><div class="hint" role="status"></div>
-    <div class="modal-backdrop" id="ram-modal" role="dialog" aria-modal="true" aria-labelledby="ram-modal-title" hidden>
-      <div class="modal-card">
-        <h3 id="ram-modal-title">High RAM usage warning</h3>
-        <p id="ram-modal-body"></p>
-        <div class="modal-actions">
-          <button type="button" id="ram-cancel">Cancel</button>
-          <button type="button" class="primary" id="ram-ok">OK</button>
-        </div>
-      </div>
-    </div>`
+    el('label', { class: 'row' }, el('span', undefined, label), el('select', { 'data-key': id }, ...optionNodes(items, p[id], names)))
+  const kbpsInput = el('input', {
+    'aria-label': 'Estimated bitrate in Kbps',
+    type: 'number',
+    min: 1000,
+    max: 1000000,
+    step: 1000,
+    'data-key': 'kbps',
+  })
+  kbpsInput.value = String(p.kbps)
+  const keygridChildren: HTMLElement[] = []
+  for (const a of actions) {
+    keygridChildren.push(
+      el('span', { id: 'label-' + a }, labels[a]),
+      el(
+        'button',
+        { type: 'button', 'data-bind': a, id: 'bind-' + a, 'aria-labelledby': `label-${a} bind-${a}` },
+        p.keys[a] || 'Unassigned',
+      ),
+    )
+  }
+  root.replaceChildren(
+    el(
+      'section',
+      { class: 'quick-save' },
+      el(
+        'div',
+        { class: 'save-all-wrap', id: 'save-all-wrap', title: 'Checking active tab…' },
+        el('button', { type: 'button', class: 'wide save-all-btn', id: 'save-all', disabled: true }, 'Save All'),
+      ),
+    ),
+    el(
+      'section',
+      { role: 'group', 'aria-labelledby': 'rewind-title' },
+      el('h2', { id: 'rewind-title' }, 'Available rewind window'),
+      el('p', undefined, 'A longer rewind window uses more RAM per stream.'),
+      el(
+        'div',
+        { class: 'choices' },
+        ...presets.map((s) =>
+          el(
+            'button',
+            {
+              type: 'button',
+              'data-seconds': s,
+              class: s >= largeWindowSeconds ? 'large-window' : undefined,
+              title:
+                s >= largeWindowSeconds
+                  ? 'Large rewind window — uses significant RAM per open stream tab'
+                  : undefined,
+            },
+            el('span', { class: 'mark' }, icon('check')),
+            el('small'),
+            duration(s),
+            s >= largeWindowSeconds && cautionIcon(),
+          ),
+        ),
+        el(
+          'div',
+          { class: 'time-entry' },
+          el(
+            'label',
+            { class: 'custom-label', for: 'custom-window' },
+            el('small', { id: 'custom-ram', 'aria-live': 'polite' }),
+            'Custom time',
+          ),
+          el('input', {
+            id: 'custom-window',
+            'aria-label': 'Custom time',
+            'aria-describedby': 'custom-ram',
+            type: 'number',
+            min: 5,
+            max: 7200,
+            step: 1,
+            'data-key': 'window',
+            placeholder: 'Enter',
+          }),
+          el(
+            'select',
+            { id: 'window-unit', 'aria-label': 'Custom time unit' },
+            el('option', { value: 1 }, 'seconds'),
+            el('option', { value: 60 }, 'minutes'),
+            el('option', { value: 3600 }, 'hours'),
+          ),
+        ),
+      ),
+      el(
+        'label',
+        { class: 'row estimate' },
+        el('span', undefined, 'RAM Estimates based on this stream bitrate'),
+        el('span', undefined, kbpsInput, ' Kbps'),
+      ),
+      el(
+        'div',
+        { class: 'row estimate actual-ram' },
+        el('span', undefined, 'Actual Current RAM Usage:'),
+        el('span', { id: 'actual-ram' }, '0 MB'),
+      ),
+    ),
+    el(
+      'section',
+      undefined,
+      el('h2', undefined, 'Recording'),
+      select('auto', 'Start automatically', ['all', 'list', 'manual'], ['Every stream', 'Listed channels', 'Manual']),
+      el('div', { id: 'manual', hidden: true }, el('button', { type: 'button', class: 'wide', id: 'record' }, 'Start recording')),
+      el('div', { id: 'channels', hidden: true }, field('channels', 'Channels, separated by commas')),
+      select('ads', 'Detected ads', ['skip', 'include', 'split'], ['Skip & join', 'Include', 'Reset on return']),
+    ),
+    el(
+      'section',
+      undefined,
+      el('h2', undefined, 'Replay controls'),
+      select('step', 'Seek interval', [2, 5, 10, 15, 20, 30, 60], ['2 sec', '5 sec', '10 sec', '15 sec', '20 sec', '30 sec', '1 min']),
+      check('notify', 'Save notifications', p.notify),
+      check('controls', 'Show purple clip button on player', p.controls),
+    ),
+    el(
+      'section',
+      undefined,
+      el('h2', undefined, 'Save clips'),
+      check('ffz', 'Use FFZ compressor for clips', p.ffz),
+      el('p', undefined, 'When the stream’s FFZ compressor is on, apply its compression and gain to the preview and saved MP4.'),
+      el(
+        'details',
+        undefined,
+        el('summary', undefined, 'File naming'),
+        field('filename', 'Filename without .mp4'),
+        el('p', undefined, 'Use {channel}, {date}, {time}, {quality}, {category} or {title}.'),
+      ),
+    ),
+    el(
+      'section',
+      undefined,
+      el('h2', undefined, 'Keyboard shortcuts'),
+      el('p', undefined, 'Shortcuts work in the focused Twitch tab. Click a shortcut to change it or press Backspace to clear it.'),
+      el('div', { class: 'keygrid' }, ...keygridChildren),
+    ),
+    el('div', { class: 'hint', role: 'status' }),
+    el(
+      'div',
+      {
+        class: 'modal-backdrop',
+        id: 'ram-modal',
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-labelledby': 'ram-modal-title',
+        hidden: true,
+      },
+      el(
+        'div',
+        { class: 'modal-card' },
+        el('h3', { id: 'ram-modal-title' }, 'High RAM usage warning'),
+        el('p', { id: 'ram-modal-body' }),
+        el(
+          'div',
+          { class: 'modal-actions' },
+          el('button', { type: 'button', id: 'ram-cancel' }, 'Cancel'),
+          el('button', { type: 'button', class: 'primary', id: 'ram-ok' }, 'OK'),
+        ),
+      ),
+    ),
+  )
   const hint = root.querySelector<HTMLElement>('.hint')!
   let timer = 0
   const say = (s: string) => {

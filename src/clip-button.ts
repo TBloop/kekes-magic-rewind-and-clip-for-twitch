@@ -1,4 +1,4 @@
-import { esc, logo } from './ui'
+import { el, logo } from './ui'
 import { extensionName } from './shared'
 
 const groupSelector = '.player-controls__right-control-group'
@@ -26,7 +26,16 @@ export function createClipButton(open: () => void) {
   const host = document.createElement('div')
   host.id = 'twr-clip'
   const shadow = host.attachShadow({ mode: 'closed' })
-  shadow.innerHTML = `<style>
+  const button = el(
+    'button',
+    { type: 'button', 'aria-label': `Open ${extensionName} clip editor`, disabled: true },
+    logo(),
+  )
+  shadow.replaceChildren(
+    el(
+      'style',
+      undefined,
+      `
     :host { display:inline-flex; flex:none; align-self:center; vertical-align:middle }
     button { display:grid; place-items:center; width:32px; height:32px; border:0;
       border-radius:6px; background:transparent; padding:0; cursor:pointer }
@@ -35,8 +44,10 @@ export function createClipButton(open: () => void) {
     button:enabled:active .logo { filter:brightness(.85) }
     button:focus-visible { outline:2px solid white; outline-offset:1px }
     button:disabled { cursor:default; opacity:.55 }
-  </style><button type="button" aria-label="Open ${esc(extensionName)} clip editor" disabled>${logo}</button>`
-  const button = shadow.querySelector('button')!
+  `,
+    ),
+    button,
+  )
   button.onclick = (event) => {
     event.stopPropagation()
     open()

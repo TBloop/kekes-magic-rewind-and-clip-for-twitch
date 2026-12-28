@@ -31,12 +31,14 @@ async function publishChrome() {
     return
   }
   const id = env.CHROME_EXTENSION_ID || 'fjlgbamlaobhpmhndoaalceadaeilcee'
-  const { CHROME_CLIENT_ID, CHROME_CLIENT_SECRET, CHROME_REFRESH_TOKEN } = env
-  if (!CHROME_CLIENT_ID || !CHROME_CLIENT_SECRET || !CHROME_REFRESH_TOKEN) {
-    console.log('[Chrome] Skipped (missing CHROME_CLIENT_ID / CHROME_CLIENT_SECRET / CHROME_REFRESH_TOKEN)')
+  const { CHROME_PUBLISHER_ID, CHROME_CLIENT_ID, CHROME_CLIENT_SECRET, CHROME_REFRESH_TOKEN } = env
+  if (!CHROME_PUBLISHER_ID || !CHROME_CLIENT_ID || !CHROME_CLIENT_SECRET || !CHROME_REFRESH_TOKEN) {
+    console.log(
+      '[Chrome] Skipped (missing CHROME_PUBLISHER_ID / CHROME_CLIENT_ID / CHROME_CLIENT_SECRET / CHROME_REFRESH_TOKEN)',
+    )
     return
   }
-  console.log(`[Chrome] Uploading ${chromeZip} to item ${id}...`)
+  console.log(`[Chrome] Uploading ${chromeZip} to publisher ${CHROME_PUBLISHER_ID} item ${id} (API v2)...`)
   if (dryRun) return
 
   const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
@@ -53,27 +55,51 @@ async function publishChrome() {
   if (!tokenRes.ok || !tokenData.access_token) {
     throw Error(`Chrome OAuth failed (${tokenRes.status}): ${JSON.stringify(tokenData)}`)
   }
-  const auth = { Authorization: `Bearer ${tokenData.access_token}`, 'x-goog-api-version': '2' }
+  const auth = { Authorization: `Bearer ${tokenData.access_token}` }
+  const itemPath = `publishers/${encodeURIComponent(CHROME_PUBLISHER_ID)}/items/${encodeURIComponent(id)}`
 
-  const uploadRes = await fetch(`https://www.googleapis.com/upload/chromewebstore/v1.1/items/${id}`, {
-    method: 'PUT',
+  const uploadRes = await fetch(`https://chromewebstore.googleapis.com/upload/v2/${itemPath}:upload`, {
+    method: 'POST',
     headers: { ...auth, 'Content-Type': 'application/zip' },
     body: await readFile(chromeZip),
   })
   const uploadData = await uploadRes.json()
-  if (!uploadRes.ok || uploadData.uploadState !== 'SUCCESS') {
+  if (!uploadRes.ok || (uploadData.uploadState !== 'SUCCEEDED' && uploadData.uploadState !== 'IN_PROGRESS')) {
     throw Error(`Chrome upload failed (${uploadRes.status}): ${JSON.stringify(uploadData)}`)
   }
 
-  const pubRes = await fetch(`https://www.googleapis.com/chromewebstore/v1.1/items/${id}/publish`, {
+  if (uploadData.uploadState === 'IN_PROGRESS') {
+    let succeeded = false
+    for (let i = 0; i < 40; i++) {
+      await sleep(3000)
+      const statusRes = await fetch(`https://chromewebstore.googleapis.com/v2/${itemPath}:fetchStatus`, {
+        headers: auth,
+      })
+      const statusData = await statusRes.json()
+      if (!statusRes.ok) {
+        throw Error(`Chrome fetchStatus failed (${statusRes.status}): ${JSON.stringify(statusData)}`)
+      }
+      if (statusData.lastAsyncUploadState === 'SUCCEEDED') {
+        succeeded = true
+        break
+      }
+      if (statusData.lastAsyncUploadState === 'FAILED') {
+        throw Error(`Chrome async upload failed: ${JSON.stringify(statusData)}`)
+      }
+    }
+    if (!succeeded) throw Error('Chrome async upload timed out')
+  }
+
+  const pubRes = await fetch(`https://chromewebstore.googleapis.com/v2/${itemPath}:publish`, {
     method: 'POST',
-    headers: { ...auth, 'Content-Length': '0' },
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
   })
   const pubData = await pubRes.json()
-  if (!pubRes.ok || (pubData.status && !pubData.status.includes('OK'))) {
+  if (!pubRes.ok) {
     throw Error(`Chrome publish failed (${pubRes.status}): ${JSON.stringify(pubData)}`)
   }
-  console.log('[Chrome] Submitted for review:', pubData.status)
+  console.log('[Chrome] Submitted for review:', pubData.state || JSON.stringify(pubData))
 }
 
 async function publishEdge() {

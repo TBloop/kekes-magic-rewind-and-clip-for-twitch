@@ -65,6 +65,7 @@ jobs:
           PUBLISH_CHROME: ${{ inputs.publish_chrome }}
           PUBLISH_EDGE: ${{ inputs.publish_edge }}
           PUBLISH_FIREFOX: ${{ inputs.publish_firefox }}
+          CHROME_PUBLISHER_ID: ${{ secrets.CHROME_PUBLISHER_ID }}
           CHROME_EXTENSION_ID: ${{ secrets.CHROME_EXTENSION_ID }}
           CHROME_CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
           CHROME_CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET }}

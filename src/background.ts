@@ -161,8 +161,6 @@ async function handle(m: any, sender?: chrome.runtime.MessageSender): Promise<un
         to: 'offscreen',
         type: 'compatible',
         segments: m.segments,
-        blob: m.blob,
-        duration: m.duration,
         jobId: m.jobId,
         tabId: sender?.tab?.id,
       })

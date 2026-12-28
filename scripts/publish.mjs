@@ -26,6 +26,10 @@ function makeAmoJwt(issuer, secret) {
 }
 
 async function publishChrome() {
+  if (env.PUBLISH_CHROME === 'false' || args.has('--skip-chrome')) {
+    console.log('[Chrome] Skipped (disabled)')
+    return
+  }
   const id = env.CHROME_EXTENSION_ID || 'fjlgbamlaobhpmhndoaalceadaeilcee'
   const { CHROME_CLIENT_ID, CHROME_CLIENT_SECRET, CHROME_REFRESH_TOKEN } = env
   if (!CHROME_CLIENT_ID || !CHROME_CLIENT_SECRET || !CHROME_REFRESH_TOKEN) {
@@ -63,7 +67,7 @@ async function publishChrome() {
 
   const pubRes = await fetch(`https://www.googleapis.com/chromewebstore/v1.1/items/${id}/publish`, {
     method: 'POST',
-    headers: auth,
+    headers: { ...auth, 'Content-Length': '0' },
   })
   const pubData = await pubRes.json()
   if (!pubRes.ok || (pubData.status && !pubData.status.includes('OK'))) {
@@ -73,6 +77,10 @@ async function publishChrome() {
 }
 
 async function publishEdge() {
+  if (env.PUBLISH_EDGE === 'false' || args.has('--skip-edge')) {
+    console.log('[Edge] Skipped (disabled)')
+    return
+  }
   const { EDGE_PRODUCT_ID, EDGE_CLIENT_ID, EDGE_API_KEY } = env
   if (!EDGE_PRODUCT_ID || !EDGE_CLIENT_ID || !EDGE_API_KEY) {
     console.log('[Edge] Skipped (missing EDGE_PRODUCT_ID / EDGE_CLIENT_ID / EDGE_API_KEY)')
@@ -92,15 +100,25 @@ async function publishEdge() {
   if (!uploadRes.ok && uploadRes.status !== 202) {
     throw Error(`Edge upload failed (${uploadRes.status}): ${await uploadRes.text()}`)
   }
-  const opId = uploadRes.headers.get('location')
-  if (opId) {
-    for (let i = 0; i < 30; i++) {
+  const loc = uploadRes.headers.get('location')
+  if (loc) {
+    const opUrl = loc.startsWith('http')
+      ? loc
+      : loc.startsWith('/')
+        ? `https://api.addons.microsoftedge.microsoft.com${loc}`
+        : `${baseUrl}/draft/package/operations/${loc}`
+    let succeeded = false
+    for (let i = 0; i < 40; i++) {
       await sleep(3000)
-      const statusRes = await fetch(`${baseUrl}/draft/package/operations/${opId}`, { headers: auth })
+      const statusRes = await fetch(opUrl, { headers: auth })
       const status = await statusRes.json()
-      if (status.status === 'Succeeded') break
+      if (status.status === 'Succeeded') {
+        succeeded = true
+        break
+      }
       if (status.status === 'Failed') throw Error(`Edge package failed: ${JSON.stringify(status)}`)
     }
+    if (!succeeded) throw Error(`Edge package validation timed out (${opUrl})`)
   }
 
   const pubRes = await fetch(baseUrl, {
@@ -117,6 +135,10 @@ async function publishEdge() {
 }
 
 async function publishFirefox() {
+  if (env.PUBLISH_FIREFOX === 'false' || args.has('--skip-firefox')) {
+    console.log('[Firefox] Skipped (disabled)')
+    return
+  }
   const { AMO_JWT_ISSUER, AMO_JWT_SECRET } = env
   const addonId = env.AMO_ADDON_ID || 'kekes-magic-rewind@tbloop.github.io'
   if (!AMO_JWT_ISSUER || !AMO_JWT_SECRET) {

@@ -4,15 +4,23 @@ export type Range = { from: number; to: number }
 export type Handle = 'from' | 'to' | 'move' | 'seek'
 export type Selection = Range & { marker: number }
 export const minLength = 0.5
+export const defaultLength = 8
 
 export function selectAt(start: number, end: number, position: number, changes: number[] = []): Selection {
   const marker = bound(position, start, end)
-  // Twitch Auto often changes resolution just after playback begins.
-  // Start with a playable range without moving either explicit user handle.
-  const cut = changes.findLast((at) => at > start && at <= marker && at <= end - minLength)
-  if (cut !== undefined) start = cut
-  const to = Math.min(end, Math.max(start + minLength, marker))
-  return { marker, from: Math.max(start, to - 30), to }
+  const available = Math.max(0, end - start)
+  if (available <= defaultLength) {
+    return { marker, from: start, to: Math.max(start + Math.min(available, minLength), end) }
+  }
+  // Highlight ~8s ending at the viewed moment; near the buffer start, extend
+  // forward to fill 8s instead of opening on a jarring sub-second loop.
+  const to = Math.min(end, Math.max(start + defaultLength, marker))
+  let from = Math.max(start, to - defaultLength)
+  // Avoid crossing a Twitch Auto quality switch only when doing so still leaves
+  // a comfortable (~5s+) range; otherwise keep the full 8s and stitch cleanly.
+  const cut = changes.findLast((at) => at > from && at <= to - 5)
+  if (cut !== undefined) from = cut
+  return { marker, from, to }
 }
 
 // Work in absolute stream time. Incoming data never moves a marked endpoint.

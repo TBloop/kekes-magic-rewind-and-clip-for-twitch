@@ -2,10 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { adjust, selectAt, stamp, openView, timeOnView, pan, reveal, fraction } from '../src/range.ts'
 
-test('Clip uses the viewed frame, including when rewound or near the buffer start', () => {
-  assert.deepEqual(selectAt(15, 105, 105), { marker: 105, from: 75, to: 105 })
-  assert.deepEqual(selectAt(15, 105, 82), { marker: 82, from: 52, to: 82 })
-  assert.deepEqual(selectAt(15, 105, 15), { marker: 15, from: 15, to: 15.5 })
+test('Clip uses ~8s around the viewed frame, extending forward near the buffer start or using all available footage', () => {
+  assert.deepEqual(selectAt(15, 105, 105), { marker: 105, from: 97, to: 105 })
+  assert.deepEqual(selectAt(15, 105, 82), { marker: 82, from: 74, to: 82 })
+  assert.deepEqual(selectAt(15, 105, 15), { marker: 15, from: 15, to: 23 })
+  assert.deepEqual(selectAt(0, 4, 4), { marker: 4, from: 0, to: 4 })
+  assert.deepEqual(selectAt(0, 4, 0.5), { marker: 0.5, from: 0, to: 4 })
   assert.equal(stamp(59.96), '1:00.0')
   assert.equal(stamp(3661.4), '1:01:01.4')
   assert.equal(stamp(7200), '2:00:00.0')
@@ -15,13 +17,13 @@ test('Live growth, seeking and dragging cannot move the original clip point', ()
   const clip = selectAt(0, 90, 90)
   const drag = (part, delta) => Object.assign(clip, adjust(clip, part, delta, 0, 110))
   drag('seek', -45)
-  assert.deepEqual(clip, { marker: 90, from: 60, to: 90 })
-  drag('to', 32)
-  assert.deepEqual(clip, { marker: 90, from: 60, to: 110 })
-  drag('move', -85)
-  assert.deepEqual(clip, { marker: 90, from: 0, to: 50 })
-  drag('from', 65)
-  assert.deepEqual(clip, { marker: 90, from: 49.5, to: 50 })
+  assert.deepEqual(clip, { marker: 90, from: 82, to: 90 })
+  drag('to', 20)
+  assert.deepEqual(clip, { marker: 90, from: 82, to: 110 })
+  drag('move', -95)
+  assert.deepEqual(clip, { marker: 90, from: 0, to: 28 })
+  drag('from', 40)
+  assert.deepEqual(clip, { marker: 90, from: 27.5, to: 28 })
 })
 
 test('Expired selections can be recovered by dragging back into the buffer', () => {
@@ -59,7 +61,8 @@ test('scroll bounds preserve precision and earlier footage remains reachable whe
   assert.equal(timeOnView(small, 1, 0, 4), 4)
   assert.equal(timeOnView(small, 1, 0, 5), 5)
 })
-test('initial loop respects Twitch Auto switches before the marker', () => {
+test('initial loop avoids Twitch Auto switches unless they would shrink the clip below 5s', () => {
   assert.deepEqual(selectAt(0, 25, 12, [3, 5, 18]), { from: 5, to: 12, marker: 12 })
-  assert.deepEqual(selectAt(0, 55, 49, [4, 8]), { from: 19, to: 49, marker: 49 })
+  assert.deepEqual(selectAt(0, 25, 12, [11]), { from: 4, to: 12, marker: 12 })
+  assert.deepEqual(selectAt(0, 55, 49, [4, 8]), { from: 41, to: 49, marker: 49 })
 })

@@ -268,6 +268,7 @@ export class Ring {
       if (group.changed) qualityChanges.push(group.start)
       if (group.cut && group !== this.groups[0]) gaps++
     }
+    const height = g ? (g.v.config.codedHeight ?? g.v.config.displayAspectHeight) : undefined
     return {
       start: Math.max(this.groups[0]?.start ?? 0, floor),
       end,
@@ -277,7 +278,7 @@ export class Ring {
       bytes: this.storedBytes,
       mode: g?.mode ?? '',
       gaps,
-      quality: g ? String(g.v.config.codedHeight) + 'p' + (fps && fps < 300 ? Math.round(fps) : '') : '',
+      quality: height ? height + 'p' + (fps && fps < 300 ? Math.round(fps) : '') : '',
       audio: (tail?.t ?? -Infinity) > end - 3,
     }
   }
@@ -382,12 +383,13 @@ export class Ring {
     const midDur = durs.length ? durs[Math.floor(durs.length / 2)] : 0
     const rawFps = midDur > 0 ? Math.round(1 / midDur) : Math.round(video.length / (stop - start))
     const fps = [24, 30, 60, 120].find((n) => Math.abs(rawFps - n) <= 1) ?? rawFps
+    const outHeight = v.config.codedHeight ?? v.config.displayAspectHeight
     return {
       mime: kind === 'play' ? await output.getMimeType() : undefined,
       blob,
       start,
       end: stop,
-      quality: v.config.codedHeight + 'p' + fps,
+      quality: outHeight ? outHeight + 'p' + fps : '',
       audio: !!sound,
       gaps: groups.slice(1).filter((g) => g.cut).length,
     }

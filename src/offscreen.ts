@@ -36,7 +36,7 @@ function revoke(url: string) {
   clearTimeout(urls.get(url))
   if (urls.delete(url)) URL.revokeObjectURL(url)
 }
-const compatibleJobs = new Map<number, AbortController>()
+const compatibleJobs = new Map<string, AbortController>()
 chrome.runtime.onMessage.addListener((m, _sender, respond) => {
   if (m.to !== 'offscreen') return
   try {
@@ -65,22 +65,20 @@ chrome.runtime.onMessage.addListener((m, _sender, respond) => {
     }
     if (m.type === 'compatible') {
       const controller = new AbortController()
-      if (m.jobId != null) compatibleJobs.set(m.jobId, controller)
+      if (typeof m.jobId === 'string' && m.jobId) compatibleJobs.set(m.jobId, controller)
       const report = (progress: number) => {
         if (m.tabId != null && !controller.signal.aborted)
           void chrome.runtime
             .sendMessage({ to: 'background', op: 'export-progress', tabId: m.tabId, progress })
             .catch(() => {})
       }
-      const segments = Array.isArray(m.segments)
-        ? m.segments
-        : [{ blob: m.blob, duration: m.duration }]
       import('./transcode')
-        .then(({ compatible }) => compatible(segments, report, controller.signal))
+        .then(({ compatible }) => compatible(m.segments, report, controller.signal))
         .then((result) => respond(result))
         .catch((e) => respond({ error: message(e) }))
         .finally(() => {
-          if (m.jobId != null && compatibleJobs.get(m.jobId) === controller) compatibleJobs.delete(m.jobId)
+          if (typeof m.jobId === 'string' && compatibleJobs.get(m.jobId) === controller)
+            compatibleJobs.delete(m.jobId)
         })
       return true
     }

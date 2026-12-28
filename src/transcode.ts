@@ -56,7 +56,7 @@ export async function compatible(
           const vc = await v.getCodec()
           throw Error(
             vc === 'hevc'
-              ? 'This browser cannot re-encode HEVC across a quality change — trim the purple range to stay on one side of it.'
+              ? 'This browser cannot re-encode HEVC across a quality change - trim the purple range to stay on one side of it.'
               : 'This browser cannot decode this stream codec across a quality change.',
           )
         }

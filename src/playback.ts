@@ -326,8 +326,13 @@ export class Playback {
         ranges = current.video.buffered
       for (let i = 0; i < ranges.length; i++) {
         if (at >= ranges.start(i) - 0.01 && at < ranges.end(i) - 0.04) {
-          current.pending = t
-          current.video.currentTime = Math.max(0, at)
+          const nextTime = Math.max(0, at)
+          if (Math.abs(current.video.currentTime - nextTime) > 0.001) {
+            current.pending = t
+            current.video.currentTime = nextTime
+          } else {
+            current.pending = undefined
+          }
           this.setPlaying(current, !paused)
           return
         }
@@ -373,17 +378,21 @@ export class Playback {
       await opened
       await this.append(c, data)
       if (seq !== this.generation) return
-      const ready = once(video, 'seeked', signal)
-      video.addEventListener(
-        'seeked',
-        () => {
-          c.pending = undefined
-        },
-        { signal },
-      )
-      video.currentTime = bound(t - data.start, 0, Math.max(0, data.end - data.start - 0.06))
-      // A hidden tab can defer decoding until it becomes visible.
-      await Promise.race([ready, new Promise((resolve) => setTimeout(resolve, 500))])
+      const offset = bound(t - data.start, 0, Math.max(0, data.end - data.start - 0.06))
+      const clearPending = () => {
+        if (!video.seeking) c.pending = undefined
+      }
+      video.addEventListener('seeked', clearPending, { signal })
+      video.addEventListener('playing', clearPending, { signal })
+      if (offset > 0.001) {
+        const ready = once(video, 'seeked', signal)
+        video.currentTime = offset
+        // A hidden tab can defer decoding until it becomes visible.
+        await Promise.race([ready, new Promise((resolve) => setTimeout(resolve, 500))])
+      } else if (video.readyState < 2) {
+        await Promise.race([once(video, 'loadeddata', signal), new Promise((resolve) => setTimeout(resolve, 500))])
+      }
+      if (!video.seeking) c.pending = undefined
       if (seq !== this.generation) return
       this.dispose(this.current)
       this.current = c

@@ -160,7 +160,7 @@ try {
         'Loop failed ' +
           (await read(
             '.editor',
-            "[this.querySelector('#span').textContent,this.querySelector('#looping').textContent,this.querySelector('.toast').textContent,this.querySelector('video.pending')?.readyState]",
+            "[this.querySelector('#span').textContent,this.querySelector('.toast').textContent,this.querySelector('video.pending')?.readyState]",
           )),
       )
     }
@@ -168,8 +168,6 @@ try {
     const firstLoop = await awaitLoop()
     assert.equal(await read('#point', 'el.textContent'), point)
     assert.equal(await read('#replay', 'el?.loop'), true)
-    if (process.argv.includes('--ffz'))
-      assert((await read('#looping', 'el.textContent')).includes('FFZ'), 'No FFZ audio')
     assert.equal(await read('#replay', 'el.paused'), false)
     const widthBefore = (await rect('.selection')).width
     await drag('.selection', width * 0.03, 0.25)

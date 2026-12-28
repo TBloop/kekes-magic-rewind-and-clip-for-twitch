@@ -1,10 +1,20 @@
 name: Release & Publish Stores
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
+    inputs:
+      publish_chrome:
+        description: 'Publish to Chrome Web Store'
+        type: boolean
+        default: true
+      publish_edge:
+        description: 'Publish to Edge Add-ons'
+        type: boolean
+        default: true
+      publish_firefox:
+        description: 'Publish to Firefox AMO'
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -47,21 +57,11 @@ jobs:
           (cd dist-firefox && zip -r "../${BASE}-firefox.zip" .)
           zip -r "${BASE}-source.zip" src public build.mjs package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json README.md PRIVACY.md LICENSE
 
-      - name: Create or update GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish to selected stores
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          TAG="${GITHUB_REF_NAME}"
-          BASE="${{ steps.pkg.outputs.base }}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${BASE}-chromium.zip" "${BASE}-firefox.zip" --clobber
-          else
-            gh release create "$TAG" "${BASE}-chromium.zip" "${BASE}-firefox.zip" --generate-notes --title "$TAG"
-          fi
-
-      - name: Publish to Chrome, Edge, and Firefox stores
-        env:
+          PUBLISH_CHROME: ${{ inputs.publish_chrome }}
+          PUBLISH_EDGE: ${{ inputs.publish_edge }}
+          PUBLISH_FIREFOX: ${{ inputs.publish_firefox }}
           CHROME_EXTENSION_ID: ${{ secrets.CHROME_EXTENSION_ID }}
           CHROME_CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
           CHROME_CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET }}

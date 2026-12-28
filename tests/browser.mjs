@@ -165,7 +165,8 @@ try {
   console.log('Save', await run('export'))
   const clips = await exportsForTest(menu)
   assert.equal(clips.length, 1)
-  assert(inspectExport(clips[0]).duration < before.end)
+  const firstDur = inspectExport(clips[0]).duration
+  assert(firstDur >= before.end - 0.5 && firstDur <= 8.2, 'Expected ~8s or full available clip, got ' + firstDur)
   await run('live')
   await a.evaluate(() => {
     const ad = document.createElement('div')

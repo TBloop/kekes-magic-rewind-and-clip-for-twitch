@@ -26,50 +26,177 @@
 }
 .dock {
   position: absolute;
-  bottom: calc(54px + var(--cut-bottom, 0px));
+  bottom: calc(16px + var(--cut-bottom, 0px));
   left: 16px;
-  max-width: calc(100% - 32px);
-  border-radius: 9px;
-  background: #18181bf5;
-  box-shadow: 0 3px 16px #0005;
-  font-size: 13px;
+  width: calc(100% - 32px);
+  container-type: inline-size;
+  container-name: dock;
+  border-radius: 10px;
+  background: #141418f5;
+  border: 1px solid #3a3943;
+  box-shadow: 0 6px 24px #0008;
+  font-size: calc(13px * var(--bar-scale, 1));
   font-variant-numeric: tabular-nums;
-}
-.dock:not(.editing):not([hidden]) {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: auto auto;
-  width: max-content;
-  max-width: calc(100% - 16px);
+  cursor: grab;
 }
 .dock.dragging {
+  cursor: grabbing;
+}
+.dock.dragging,
+.dock.resizing {
   user-select: none;
-  box-shadow: 0 6px 24px #0009;
+  box-shadow: 0 10px 30px #000a;
 }
 .scrubber {
-  grid-column: 2;
-  grid-row: 1;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px 0 8px;
+  padding: calc(5px * var(--bar-scale, 1)) 8px calc(2px * var(--bar-scale, 1)) 12px;
+  background: #202028;
+  border-radius: 9px 9px 0 0;
 }
-.dock.editing .scrubber,
-.dock.editing .drag-handle {
-  display: none;
+.dock button.live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: calc(22px * var(--bar-scale, 1));
+  padding: 0 calc(7px * var(--bar-scale, 1));
+  border-radius: 99px;
+  background: #ffffff0e;
+  border: 1px solid #ffffff1c;
+  color: #adadb8;
+  font-size: calc(11px * var(--bar-scale, 1));
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.dock button.live-pill:hover {
+  background: #ffffff1a;
+  border-color: #ffffff33;
+  color: #efeff1;
+}
+.dock button.live-pill i {
+  width: calc(7px * var(--bar-scale, 1));
+  height: calc(7px * var(--bar-scale, 1));
+  border-radius: 50%;
+  background: #737382;
+  transition: background 0.18s, box-shadow 0.18s;
+}
+.dock button.live-pill:hover i {
+  background: #ff6b7c;
+}
+.dock button.live-pill[data-live='true'] {
+  background: #ff3b5222;
+  border-color: #ff3b5277;
+  color: #fff;
+}
+.dock button.live-pill[data-live='true'] i {
+  background: #ff3b52;
+  box-shadow: 0 0 7px #ff3b52dd;
+}
+.dock button.close-dock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(22px * var(--bar-scale, 1));
+  height: calc(22px * var(--bar-scale, 1));
+  padding: 0;
+  border-radius: 6px;
+  color: #9e9eac;
+  flex-shrink: 0;
+  transition: background 0.15s, color 0.15s;
+}
+.dock button.close-dock:hover {
+  background: #ffffff1f;
+  color: #fff;
+}
+.resize-edge {
+  position: absolute;
+  touch-action: none;
+  z-index: 5;
+}
+.resize-edge[data-edge='n'] {
+  top: -3px;
+  left: 10px;
+  right: 10px;
+  height: 6px;
+  cursor: ns-resize;
+}
+.resize-edge[data-edge='s'] {
+  bottom: -3px;
+  left: 10px;
+  right: 10px;
+  height: 6px;
+  cursor: ns-resize;
+}
+.resize-edge[data-edge='w'] {
+  left: -3px;
+  top: 10px;
+  bottom: 10px;
+  width: 6px;
+  cursor: ew-resize;
+}
+.resize-edge[data-edge='e'] {
+  right: -3px;
+  top: 10px;
+  bottom: 10px;
+  width: 6px;
+  cursor: ew-resize;
+}
+.resize-edge[data-edge='nw'] {
+  top: -4px;
+  left: -4px;
+  width: 10px;
+  height: 10px;
+  cursor: nwse-resize;
+}
+.resize-edge[data-edge='ne'] {
+  top: -4px;
+  right: -4px;
+  width: 10px;
+  height: 10px;
+  cursor: nesw-resize;
+}
+.resize-edge[data-edge='sw'] {
+  bottom: -4px;
+  left: -4px;
+  width: 10px;
+  height: 10px;
+  cursor: nesw-resize;
+}
+.resize-handle {
+  right: -3px;
+  bottom: -3px;
+  width: 15px;
+  height: 15px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 3px;
+  color: #8c8c9a99;
+  cursor: nwse-resize;
+  border-radius: 0 0 9px 0;
+  transition: color 0.15s;
+}
+.resize-handle:hover,
+.dock.resizing .resize-handle {
+  color: #d7bfff;
 }
 .scrub-edge {
-  font-size: 10.5px;
+  font-size: calc(10.5px * var(--bar-scale, 1));
   font-weight: 500;
   color: #9e9eac;
   white-space: nowrap;
   user-select: none;
+  cursor: default;
 }
 .scrub-track {
   position: relative;
   flex: 1;
   min-width: 100px;
-  height: 14px;
+  height: calc(14px * var(--bar-scale, 1));
   display: flex;
   align-items: center;
   cursor: pointer;
@@ -80,13 +207,13 @@
   position: absolute;
   left: 0;
   right: 0;
-  height: 4px;
+  height: calc(4px * var(--bar-scale, 1));
   border-radius: 99px;
   background: #ffffff26;
   transition: height 0.12s;
 }
 .scrub-track:is(:hover, .active, :focus-visible)::before {
-  height: 6px;
+  height: calc(6px * var(--bar-scale, 1));
 }
 .scrub-track:focus-visible {
   outline: 1px solid #b384ff99;
@@ -95,20 +222,32 @@
 .scrub-fill {
   position: absolute;
   left: 0;
-  height: 4px;
+  height: calc(4px * var(--bar-scale, 1));
   border-radius: 99px;
   background: #9147ff;
   pointer-events: none;
   transition: height 0.12s;
 }
 .scrub-track:is(:hover, .active, :focus-visible) .scrub-fill {
-  height: 6px;
+  height: calc(6px * var(--bar-scale, 1));
+}
+.scrub-clip {
+  position: absolute;
+  height: calc(6px * var(--bar-scale, 1));
+  border-radius: 99px;
+  background: #c5a3ff55;
+  border: 1px solid #d7bfff99;
+  pointer-events: none;
+  transition: height 0.12s;
+}
+.scrub-track:is(:hover, .active, :focus-visible) .scrub-clip {
+  height: calc(8px * var(--bar-scale, 1));
 }
 .scrub-thumb {
   position: absolute;
   top: 50%;
-  width: 11px;
-  height: 11px;
+  width: calc(11px * var(--bar-scale, 1));
+  height: calc(11px * var(--bar-scale, 1));
   border-radius: 50%;
   background: #f5f3ff;
   box-shadow: 0 1px 4px #0009;
@@ -133,50 +272,65 @@
   border-radius: 4px;
   white-space: nowrap;
   pointer-events: none;
-  z-index: 5;
-}
-.drag-handle {
-  grid-column: 1;
-  grid-row: 1 / -1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  align-self: stretch;
-  padding: 0 8px;
-  border-right: 1px solid #ffffff1c;
-  border-radius: 9px 0 0 9px;
-  background: #ffffff0a;
-  color: #9e9eac;
-  cursor: grab;
-  touch-action: none;
-  flex-shrink: 0;
-  transition: color 0.15s, background 0.15s;
-}
-.drag-handle:hover {
-  background: #ffffff18;
-  color: #efeff1;
-}
-.dock.dragging .drag-handle {
-  cursor: grabbing;
-  background: #9147ff38;
-  color: #fff;
+  z-index: 6;
 }
 .dock button,
 .dock select {
   border: 0;
   border-radius: 6px;
   background: none;
-  height: 31px;
+  height: calc(31px * var(--bar-scale, 1));
   padding: 5px 8px;
-  font-size: 13px;
+  font-size: calc(13px * var(--bar-scale, 1));
   color: #efeff1;
+  cursor: pointer;
 }
 .dock button:hover,
 .dock select:hover {
   background: #ffffff1c;
 }
-.dock.editing [data-cmd='live'] {
-  display: none;
+.dock button.clip-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: calc(30px * var(--bar-scale, 1));
+  min-width: calc(96px * min(var(--bar-scale, 1), 1.12));
+  padding: 0 10px 0 9px;
+  border-radius: 6px;
+  background: #9147ff29;
+  border: 1px solid #b384ff5c;
+  color: #efe8ff;
+  font-size: calc(12px * min(var(--bar-scale, 1), 1.12));
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.dock button.clip-toggle:enabled:hover {
+  background: #9147ff47;
+  border-color: #c5a3ff88;
+}
+.dock button.clip-toggle[aria-expanded='true'] {
+  background: #8739ec;
+  border-color: #a060ff;
+  color: #fff;
+}
+.dock button.clip-toggle[aria-expanded='true']:enabled:hover {
+  background: #9b59ff;
+}
+.dock button.clip-toggle .slate-icon {
+  width: calc(16px * var(--bar-scale, 1));
+  height: calc(16px * var(--bar-scale, 1));
+  flex-shrink: 0;
+}
+.dock button.clip-toggle .slate-v {
+  transform-origin: 10px 12.2px;
+  transition: transform 0.16s ease, opacity 0.16s ease;
+}
+.dock button.clip-toggle[aria-expanded='true'] .slate-v {
+  opacity: 0;
+  transform: scaleY(0);
 }
 .dock button.primary {
   background: #8739ec;
@@ -230,7 +384,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 31px;
+  height: calc(31px * var(--bar-scale, 1));
   padding: 0 0 0 7px;
   border-radius: 6px;
   background: #ffffff10;
@@ -247,7 +401,7 @@
   border-color: #b384ff99;
 }
 .dock .ctrl span {
-  font-size: 11px;
+  font-size: calc(11px * min(var(--bar-scale, 1), 1.12));
   font-weight: 500;
   color: #adadb8;
   white-space: nowrap;
@@ -260,7 +414,7 @@
   background: none;
   height: 100%;
   padding: 0 18px 0 1px;
-  font-size: 12px;
+  font-size: calc(12px * min(var(--bar-scale, 1), 1.12));
   font-weight: 600;
   color: #efeff1;
   cursor: pointer;
@@ -283,32 +437,35 @@
   opacity: 0.5;
   cursor: default;
 }
-.dock select {
-  background: #ffffff10;
-  font-weight: 600;
-  padding: 0 4px;
-}
 .dock option {
   background: #25252c;
   color: #efeff1;
 }
-.dock .transport,
 .listen,
 .position,
 .stepper,
 .finish,
-.foot,
 .times {
   display: flex;
   align-items: center;
   gap: 6px;
 }
-.dock:not(.editing) .transport {
-  grid-column: 2;
-  grid-row: 2;
-  padding: 4px 6px 5px 5px;
-  flex-wrap: wrap;
-  justify-content: center;
+.dock .transport {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  padding: calc(5px * var(--bar-scale, 1)) 14px calc(6px * var(--bar-scale, 1)) 14px;
+  background: #202028;
+  border-radius: 0 0 9px 9px;
+}
+.dock.editing .transport {
+  border-radius: 0;
+  border-bottom: 1px solid #ffffff16;
+}
+.editor {
+  background: #101014;
+  border-radius: 0 0 9px 9px;
 }
 .volume {
   display: flex;
@@ -318,28 +475,18 @@
 }
 .dock .volume button {
   padding: 4px;
-  height: 28px;
-  min-width: 25px;
-}
-#looping {
-  white-space: nowrap;
-  color: var(--lav);
-  font-weight: 600;
-  font-size: 12px;
-}
-@container (max-width:735px) {
-  #looping {
-    display: none;
-  }
+  height: calc(28px * var(--bar-scale, 1));
+  min-width: calc(25px * var(--bar-scale, 1));
 }
 .volume input {
   margin: 0;
   padding: 0;
-  width: clamp(46px, 8cqw, 96px);
+  width: clamp(46px, 9cqw, 100px);
   height: 24px;
   appearance: none;
   background: transparent;
   border-radius: 4px;
+  cursor: pointer;
 }
 .volume input::-webkit-slider-runnable-track {
   height: 4px;
@@ -381,18 +528,10 @@
 }
 .position {
   justify-content: flex-end;
-}
-.position button {
-  gap: 5px;
-}
-.position button i {
-  height: 7px;
-  width: 7px;
-  border-radius: 50%;
-  background: #ff4257;
+  gap: 6px;
 }
 .position button:disabled {
-  opacity: 1;
+  opacity: 0.45;
 }
 .stepper {
   justify-content: center;
@@ -401,41 +540,28 @@
 .stepper [data-cmd='play'] {
   border: 1.5px solid #e2e2e7;
   border-radius: 50%;
-  width: 30px;
-  height: 30px;
+  width: calc(30px * var(--bar-scale, 1));
+  height: calc(30px * var(--bar-scale, 1));
   padding: 0;
 }
 .stepper svg {
   fill: currentColor;
-  width: 15px;
-  height: 15px;
+  width: calc(15px * var(--bar-scale, 1));
+  height: calc(15px * var(--bar-scale, 1));
 }
 .stepper [data-cmd='play'] svg {
   stroke-width: 3px;
-}
-.dock.editing {
-  right: 16px;
-  bottom: calc(12px + var(--cut-bottom, 0px));
-  background: #101014;
-  border: 1px solid #3a3943;
-  box-shadow: 0 8px 28px #0008;
-  overflow: hidden;
-}
-.dock.editing .transport {
-  background: #26262d;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  padding: 7px 12px;
 }
 .listen,
 .position {
   min-width: 0;
 }
 #elapsed {
-  font-size: 13px;
+  font-size: calc(13px * var(--bar-scale, 1));
   font-weight: 600;
   white-space: nowrap;
   padding-inline: 4px;
+  cursor: default;
 }
 .timeline {
   position: relative;
@@ -468,7 +594,7 @@
 }
 .track {
   position: relative;
-  height: clamp(38px, 5.6cqw, 70px);
+  height: var(--track-h, clamp(38px, 6.2cqw, 70px));
   user-select: none;
   touch-action: none;
   cursor: crosshair;
@@ -539,15 +665,17 @@
 .needle,
 .marker {
   position: absolute;
+  transform: translateX(-50%);
+  border-radius: 3px;
+  pointer-events: none;
+}
+.needle {
   top: -5px;
   bottom: -5px;
   width: 3px;
-  transform: translateX(-50%);
   z-index: 3;
   background: white;
   box-shadow: 0 1px 4px #0009;
-  border-radius: 3px;
-  pointer-events: none;
 }
 .needle span {
   position: absolute;
@@ -591,15 +719,31 @@
   pointer-events: none;
 }
 .foot {
-  justify-content: space-between;
-  padding: 0 12px 11px 18px;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  padding: 0 14px 12px 14px;
+  gap: 6px;
+}
+.foot .times {
+  grid-column: 1;
+  justify-self: start;
+  min-width: 0;
+}
+.foot .move-here {
+  grid-column: 2;
+  justify-self: center;
+}
+.foot .finish {
+  grid-column: 3;
+  justify-self: end;
 }
 .times {
-  gap: 14px;
+  gap: 12px;
   white-space: nowrap;
   font-size: 12px;
   color: #c8c8d4;
+  cursor: default;
 }
 #point {
   color: #ffce70;
@@ -614,105 +758,141 @@
   margin-right: 7px;
 }
 .finish [data-cmd='export'] {
-  min-width: 149px;
+  min-width: 132px;
 }
-@container (max-width:750px) {
-  .dock.editing .transport {
-    padding: 6px 8px;
+@container (max-width:660px) {
+  .dock {
+    left: 6px;
+    width: calc(100% - 12px);
+    bottom: calc(6px + var(--cut-bottom, 0px));
   }
-  .dock.editing .listen {
+}
+@container dock (max-width:740px) {
+  .dock .transport {
+    padding: 5px 12px 6px 12px;
+  }
+  .dock .foot {
+    padding: 0 12px 12px 12px;
+  }
+  .dock .times {
+    gap: 8px;
+  }
+  .dock .finish [data-cmd='export'] {
+    min-width: 0;
+    padding: 6px 10px;
+  }
+  .dock .finish [data-cmd='saveAll'] {
+    padding: 6px 9px;
+  }
+  .dock .listen {
     gap: 4px;
   }
-  .dock.editing .volume input {
+  .dock .volume input {
     width: 44px;
   }
-  .dock.editing .ctrl {
+  .dock .ctrl {
     padding-left: 5px;
     gap: 3px;
   }
-  .dock.editing .ctrl span {
+  .dock .ctrl span {
     font-size: 10.5px;
   }
-  .dock.editing .ctrl select {
+  .dock .ctrl select {
     padding: 0 15px 0 1px;
     font-size: 11.5px;
   }
-  .dock.editing .ctrl svg {
+  .dock .ctrl svg {
     right: 3px;
     width: 10px;
     height: 10px;
   }
 }
-@container (max-width:660px) {
-  #span {
+@container dock (max-width:650px) {
+  .dock #span {
     display: none;
   }
-  .dock.editing {
-    left: 6px;
-    right: 6px;
-    max-width: none;
-    bottom: calc(4px + var(--cut-bottom, 0px));
+  .dock .transport {
+    padding: 5px 10px 5px 10px;
   }
-  .dock.editing .transport {
-    padding: 5px;
+  .dock .foot {
+    padding: 0 10px 10px 10px;
   }
-  .foot {
-    padding: 0 6px 8px 10px;
-  }
-  .dock.editing #elapsed {
+  .dock #elapsed {
     font-size: 11px;
     padding: 0;
   }
-  .timeline {
-    padding-inline: 43px;
+  .dock .timeline {
+    padding-inline: 40px;
     margin: 18px 0 10px;
   }
   .dock .pan {
     width: 20px;
   }
-  .volume {
+  .dock .volume {
     padding: 0 1px;
   }
-  .volume input {
-    width: 42px;
+  .dock .volume input {
+    width: 40px;
   }
 }
-@container (max-width:630px) {
-  .dock.editing .ctrl span {
+@container dock (max-width:560px) {
+  .dock .foot {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .dock .foot .move-here {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    justify-self: center;
+  }
+  .dock .foot .times {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .dock .foot .finish {
+    grid-column: 2;
+    grid-row: 2;
+  }
+}
+@container dock (max-width:610px) {
+  .dock .ctrl span,
+  .dock .clip-toggle .toggle-label {
     display: none;
   }
-  .dock.editing .ctrl {
+  .dock .ctrl {
     padding-left: 5px;
   }
+  .dock button.clip-toggle {
+    min-width: 0;
+    padding: 0 8px;
+  }
 }
-@container (max-width:480px) {
-  .dock.editing #elapsed {
+@container dock (max-width:490px) {
+  .dock #elapsed {
     display: none;
   }
-  .dock.editing .volume input {
-    width: 32px;
+  .dock .volume input {
+    width: 30px;
   }
-  .times {
+  .dock .times {
     font-size: 10px;
   }
-  .finish [data-cmd='export'],
-  .finish [data-cmd='saveAll'] {
+  .dock .finish [data-cmd='export'],
+  .dock .finish [data-cmd='saveAll'] {
     padding: 4px 7px;
     min-width: 0;
   }
   .dock button {
     font-size: 12px;
-    padding: 4px;
   }
 }
-@container (max-width:370px) {
-  .dock.editing .transport {
-    gap: 1px;
+@container dock (max-width:410px) {
+  .dock .transport {
+    gap: 2px;
   }
-  .editing .volume input {
+  .dock .volume input {
     display: none;
   }
-  .dock.editing .ctrl select {
+  .dock .ctrl select {
     font-size: 11px;
     padding: 0 13px 0 0;
   }

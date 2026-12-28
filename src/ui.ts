@@ -204,7 +204,7 @@ export async function settings(root: HTMLElement) {
               class: s >= largeWindowSeconds ? 'large-window' : undefined,
               title:
                 s >= largeWindowSeconds
-                  ? 'Large rewind window — uses significant RAM per open stream tab'
+                  ? 'This option can take several gigabytes of RAM per tab'
                   : undefined,
             },
             el('span', { class: 'mark' }, icon('check')),
@@ -457,7 +457,7 @@ export async function settings(root: HTMLElement) {
         p.auto === 'list' && !enabled(p, status.channel)
           ? `Current channel ${status.channel} is not in your custom recording list.`
           : p.auto === 'manual'
-            ? `Recording is set to Manual — click Start recording ${status.channel} first.`
+            ? `Recording is set to Manual - click Start recording ${status.channel} first.`
             : `Recording is currently off for ${status.channel}.`
       return
     }
@@ -469,7 +469,7 @@ export async function settings(root: HTMLElement) {
         status.phase === 'Protected stream'
           ? 'Cannot record a protected (DRM) stream.'
           : status.phase === 'Playback paused'
-            ? `Playback is paused on ${status.channel} — no video buffered yet.`
+            ? `Playback is paused on ${status.channel} - no video buffered yet.`
             : status.phase.startsWith('Ad break')
               ? `Waiting for ad break to finish on ${status.channel}.`
               : `Waiting for buffered video on ${status.channel}…`

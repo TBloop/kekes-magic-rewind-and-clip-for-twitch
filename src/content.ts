@@ -51,30 +51,7 @@ shadow.replaceChildren(
     { class: 'dock', hidden: true },
     el(
       'div',
-      {
-        class: 'drag-handle',
-        role: 'button',
-        tabindex: -1,
-        'aria-label': 'Drag to move toolbar',
-        title: 'Drag to move toolbar · Double-click to reset',
-      },
-      svgEl(
-        'svg',
-        {
-          width: 8,
-          height: 22,
-          viewBox: '0 0 8 22',
-          fill: 'currentColor',
-          'aria-hidden': 'true',
-        },
-        svgEl('circle', { cx: 4, cy: 4, r: 1.75 }),
-        svgEl('circle', { cx: 4, cy: 11, r: 1.75 }),
-        svgEl('circle', { cx: 4, cy: 18, r: 1.75 }),
-      ),
-    ),
-    el(
-      'div',
-      { class: 'scrubber', hidden: true },
+      { class: 'scrubber' },
       el('span', { class: 'scrub-edge scrub-start' }),
       el(
         'div',
@@ -85,10 +62,46 @@ shadow.replaceChildren(
           'aria-label': 'Seek rewind buffer',
         },
         el('div', { class: 'scrub-fill' }),
+        el('div', { class: 'scrub-clip', hidden: true }),
         el('div', { class: 'scrub-thumb' }),
         el('output', { class: 'scrub-tip', hidden: true }),
       ),
-      el('span', { class: 'scrub-edge scrub-live' }, 'Live'),
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'live-pill',
+          'data-cmd': 'live',
+          'data-live': 'false',
+          title: 'Jump to live',
+        },
+        el('i'),
+        'Live',
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'close-dock',
+          'data-cmd': 'close',
+          'aria-label': 'Close toolbar',
+          title: 'Close toolbar · Esc',
+        },
+        svgEl(
+          'svg',
+          {
+            width: 12,
+            height: 12,
+            viewBox: '0 0 12 12',
+            fill: 'none',
+            stroke: 'currentColor',
+            'stroke-width': 1.8,
+            'stroke-linecap': 'round',
+            'aria-hidden': 'true',
+          },
+          svgEl('path', { d: 'M2.5 2.5 9.5 9.5M9.5 2.5 2.5 9.5' }),
+        ),
+      ),
     ),
     el(
       'div',
@@ -131,9 +144,39 @@ shadow.replaceChildren(
       el(
         'div',
         { class: 'position' },
-        el('span', { id: 'looping', hidden: true }),
         el('span', { id: 'elapsed' }),
-        el('button', { 'data-cmd': 'live' }, el('i'), 'Live'),
+        el(
+          'button',
+          {
+            type: 'button',
+            class: 'clip-toggle',
+            'data-cmd': 'toggleEditor',
+            'aria-expanded': 'false',
+            'aria-label': 'Expand clip timeline',
+          },
+          svgEl(
+            'svg',
+            {
+              class: 'slate-icon',
+              width: 17,
+              height: 17,
+              viewBox: '0 0 20 20',
+              fill: 'none',
+              stroke: 'currentColor',
+              'stroke-width': 1.65,
+              'stroke-linecap': 'round',
+              'stroke-linejoin': 'round',
+              'aria-hidden': 'true',
+            },
+            svgEl('rect', { x: 2.5, y: 3.5, width: 15, height: 13.5, rx: 2.2 }),
+            svgEl('path', { d: 'M2.5 7.5h15' }),
+            svgEl('path', { d: 'M7 3.5 5.3 7.5' }),
+            svgEl('path', { d: 'M12.2 3.5 10.5 7.5' }),
+            svgEl('path', { class: 'slate-h', d: 'M7.5 12.2h5' }),
+            svgEl('path', { class: 'slate-v', d: 'M10 9.7v5' }),
+          ),
+          el('span', { class: 'toggle-label' }, 'Expand'),
+        ),
       ),
     ),
     el(
@@ -168,10 +211,40 @@ shadow.replaceChildren(
         el(
           'div',
           { class: 'finish' },
-          el('button', { 'data-cmd': 'cancel' }, 'Cancel'),
           el('button', { class: 'secondary', 'data-cmd': 'saveAll' }, 'Save All'),
           el('button', { class: 'primary', 'data-cmd': 'export' }, 'Save clip…'),
         ),
+      ),
+    ),
+    el('div', { class: 'resize-edge', 'data-edge': 'n', 'aria-label': 'Resize top edge', title: 'Drag to resize · Double-click to reset size' }),
+    el('div', { class: 'resize-edge', 'data-edge': 's', 'aria-label': 'Resize bottom edge', title: 'Drag to resize · Double-click to reset size' }),
+    el('div', { class: 'resize-edge', 'data-edge': 'e', 'aria-label': 'Resize right edge', title: 'Drag to resize · Double-click to reset size' }),
+    el('div', { class: 'resize-edge', 'data-edge': 'w', 'aria-label': 'Resize left edge', title: 'Drag to resize · Double-click to reset size' }),
+    el('div', { class: 'resize-edge', 'data-edge': 'nw', 'aria-label': 'Resize top-left corner', title: 'Drag to resize · Double-click to reset size' }),
+    el('div', { class: 'resize-edge', 'data-edge': 'ne', 'aria-label': 'Resize top-right corner', title: 'Drag to resize · Double-click to reset size' }),
+    el('div', { class: 'resize-edge', 'data-edge': 'sw', 'aria-label': 'Resize bottom-left corner', title: 'Drag to resize · Double-click to reset size' }),
+    el(
+      'div',
+      {
+        class: 'resize-edge resize-handle',
+        'data-edge': 'se',
+        role: 'separator',
+        'aria-label': 'Resize bottom-right corner',
+        title: 'Drag to resize · Double-click to reset size',
+      },
+      svgEl(
+        'svg',
+        {
+          width: 11,
+          height: 11,
+          viewBox: '0 0 11 11',
+          fill: 'none',
+          stroke: 'currentColor',
+          'stroke-width': 1.4,
+          'stroke-linecap': 'round',
+          'aria-hidden': 'true',
+        },
+        svgEl('path', { d: 'M6.5 10 10 6.5M2.5 10 10 2.5' }),
       ),
     ),
   ),
@@ -181,18 +254,19 @@ const get = <T extends HTMLElement = HTMLElement>(s: string) => shadow.querySele
 const dock = get('.dock'),
   toast = get('.toast'),
   editor = get('.editor'),
-  scrubber = get('.scrubber'),
   scrubTrack = get('.scrub-track'),
   scrubFill = get('.scrub-fill'),
+  scrubClip = get('.scrub-clip'),
   scrubThumb = get('.scrub-thumb'),
   scrubTip = get('.scrub-tip'),
   scrubStart = get('.scrub-start'),
-  dragHandle = get('.drag-handle')
+  toggleLabel = get('.toggle-label')
+const resizeEdges = [...shadow.querySelectorAll<HTMLElement>('.resize-edge')]
 const track = get('.track'),
   strip = get('.selection'),
   needle = get('.needle'),
   marker = get('.marker'),
-  tip = get('output')
+  tip = get('.track output')
 const rate = get<HTMLSelectElement>('.listen select.rate')
 const stepSelect = get<HTMLSelectElement>('.listen select.step')
 const volume = get<HTMLInputElement>('.volume input')
@@ -209,10 +283,10 @@ const cmd = (id: string) => get<HTMLButtonElement>('[data-cmd="' + id + '"]')
 const saveButton = cmd('export'),
   saveAllButton = cmd('saveAll'),
   liveButton = cmd('live'),
-  moveHereButton = cmd('moveHere')
+  moveHereButton = cmd('moveHere'),
+  toggleEditorButton = cmd('toggleEditor')
 const player = new Playback(capture, dock, paint, notice)
 const clipButton = createClipButton(() => void action('clip'))
-const transport = get('.transport')
 let mounted: Element | undefined,
   ready = false,
   lastCutBottom = -1
@@ -239,11 +313,20 @@ function syncBounds() {
     lastCutBottom = cut
     host.style.setProperty('--cut-bottom', cut + 'px')
   }
-  applyDockPos()
+  applyDockGeometry()
 }
 type DockPos = { x: number; y: number }
+type DockSize = { w?: number; h?: number; s?: number }
+type ResizeEdge = 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se'
 const dockPad = 8
+const minDockW = 380
+const minTrackH = 38
+const maxTrackH = 220
+const minBarScale = 0.85
+const maxBarScale = 1.3
+let dockOpen = false
 let dockPos: DockPos | undefined
+let dockSize: DockSize | undefined
 let toolbarDrag:
   | {
       id: number
@@ -254,6 +337,25 @@ let toolbarDrag:
       moved: boolean
     }
   | undefined
+let resizeDrag:
+  | {
+      id: number
+      edge: ResizeEdge
+      el: HTMLElement
+      startX: number
+      startY: number
+      baseLeft: number
+      baseTop: number
+      baseRight: number
+      baseBottom: number
+      baseWidth: number
+      baseHeight: number
+      baseTrackH: number
+      baseScale: number
+      expanded: boolean
+      moved: boolean
+    }
+  | undefined
 function validDockPos(v: unknown): DockPos | undefined {
   if (!v || typeof v !== 'object') return undefined
   const { x, y } = v as { x?: unknown; y?: unknown }
@@ -261,23 +363,54 @@ function validDockPos(v: unknown): DockPos | undefined {
     return undefined
   return { x: bound(x, 0, 1), y: bound(y, 0, 1) }
 }
+function validDockSize(v: unknown): DockSize | undefined {
+  if (!v || typeof v !== 'object') return undefined
+  const { w, h, s } = v as { w?: unknown; h?: unknown; s?: unknown }
+  const next: DockSize = {}
+  if (typeof w === 'number' && Number.isFinite(w) && w >= minDockW) next.w = Math.round(w)
+  if (typeof h === 'number' && Number.isFinite(h) && h >= minTrackH)
+    next.h = Math.round(bound(h, minTrackH, maxTrackH))
+  if (typeof s === 'number' && Number.isFinite(s) && s >= minBarScale)
+    next.s = Number(bound(s, minBarScale, maxBarScale).toFixed(3))
+  return next.w !== undefined || next.h !== undefined || next.s !== undefined ? next : undefined
+}
 function dockBounds() {
   const hostRect = host.getBoundingClientRect()
   const dockRect = dock.getBoundingClientRect()
   const visibleH = Math.max(dockRect.height + dockPad * 2, hostRect.height - Math.max(0, lastCutBottom))
   const maxX = Math.max(dockPad, hostRect.width - dockRect.width - dockPad)
   const maxY = Math.max(dockPad, visibleH - dockRect.height - dockPad)
-  return { hostRect, dockRect, maxX, maxY }
+  return { hostRect, dockRect, maxX, maxY, visibleH }
 }
-function applyDockPos() {
-  if (selection || dock.hidden || !dockPos) {
+function applyDockGeometry() {
+  if (dock.hidden) return
+  const hostRect = host.getBoundingClientRect()
+  if (hostRect.width <= 0) return
+  if (dockSize?.w !== undefined) {
+    const maxW = Math.max(minDockW, Math.round(hostRect.width - dockPad * 2))
+    const clampedW = Math.round(bound(dockSize.w, Math.min(minDockW, maxW), maxW))
+    dock.style.width = clampedW + 'px'
+  } else {
+    dock.style.width = ''
+  }
+  if (dockSize?.h !== undefined) {
+    dock.style.setProperty('--track-h', Math.round(bound(dockSize.h, minTrackH, maxTrackH)) + 'px')
+  } else {
+    dock.style.removeProperty('--track-h')
+  }
+  if (dockSize?.s !== undefined) {
+    dock.style.setProperty('--bar-scale', String(bound(dockSize.s, minBarScale, maxBarScale)))
+  } else {
+    dock.style.removeProperty('--bar-scale')
+  }
+  if (!dockPos) {
     dock.style.left = ''
     dock.style.top = ''
     dock.style.bottom = ''
     return
   }
-  const { hostRect, dockRect, maxX, maxY } = dockBounds()
-  if (hostRect.width <= 0 || dockRect.width <= 0) return
+  const { dockRect, maxX, maxY } = dockBounds()
+  if (dockRect.width <= 0) return
   const left = Math.round(dockPad + dockPos.x * (maxX - dockPad))
   const top = Math.round(dockPad + dockPos.y * (maxY - dockPad))
   dock.style.left = left + 'px'
@@ -289,8 +422,7 @@ let toastTimer = 0,
   exporting = false,
   exportMode: '' | 'clip' | 'all' = '',
   exportProgress = 0,
-  exportSerial = 0,
-  activeExportId = 0
+  activeExportId = ''
 let lastChannel = '',
   switchSrc = '',
   lastSourceCheck = 0
@@ -356,8 +488,7 @@ const rendered = new ClipRender()
 let previewId = 0,
   loopTimer = 0,
   loopBusy = false,
-  loopWanted = false,
-  ffzPreview = false
+  loopWanted = false
 let nextLoop: Result | undefined
 let boundaryTimer = 0
 let switching = false
@@ -430,7 +561,6 @@ async function playRange() {
         }
         if (id !== previewId || selection?.from !== from || selection?.to !== to) continue
         toast.hidden = true
-        ffzPreview = !!data.processed
         if (data.audioWarning) notice(data.audioWarning)
         nextLoop = data
         boundaryTimer = window.setInterval(checkBoundary, 16)
@@ -460,6 +590,7 @@ function openEditor() {
   if (selection) return
   const s = status()
   if (s.end - s.start < minLength) throw Error('Waiting for video…')
+  dockOpen = true
   selection = selectAt(s.start, s.end, s.position, s.qualityChanges)
   view = openView(s.start, s.end, selection.marker)
   capture.holdForClip(s.start)
@@ -468,15 +599,17 @@ function openEditor() {
   ensureAnimating()
   loopRange()
 }
+function cancelActiveExport() {
+  if (!exporting || !activeExportId) return
+  void request('cancel-compatible', { jobId: activeExportId }).catch(() => {})
+  activeExportId = ''
+  exporting = false
+  exportMode = ''
+  exportProgress = 0
+}
 function closeEditor() {
   if (!selection) return
-  if (exporting && activeExportId) {
-    void request('cancel-compatible', { jobId: activeExportId }).catch(() => {})
-    activeExportId = 0
-    exporting = false
-    exportMode = ''
-    exportProgress = 0
-  }
+  if (exportMode === 'clip') cancelActiveExport()
   stopPreviewRequest()
   rendered.clear()
   wanted = undefined
@@ -484,6 +617,15 @@ function closeEditor() {
   capture.holdForClip()
   editor.hidden = true
   tip.hidden = true
+  paint()
+}
+function closeDock() {
+  cancelActiveExport()
+  closeEditor()
+  stopPreviewRequest()
+  atBufferStart = false
+  dockOpen = false
+  player.live()
   paint()
 }
 const textAt = (s: string) => document.querySelector(s)?.textContent?.trim() || ''
@@ -500,7 +642,7 @@ async function saveClip() {
     category: textAt('[data-a-target="stream-game-link"],[data-a-target="stream-game-name"]'),
   }
   const recorded = Date.now() - Math.max(0, s.end - to) * 1000
-  const jobId = ++exportSerial
+  const jobId = crypto.randomUUID()
   activeExportId = jobId
   exporting = true
   exportMode = 'clip'
@@ -551,8 +693,7 @@ async function saveClip() {
       blob: outBlob,
     })
     if (selection === selected) {
-      closeEditor()
-      player.live()
+      closeDock()
     }
     notice(
       'Clip saved',
@@ -561,7 +702,7 @@ async function saveClip() {
     )
   } finally {
     if (activeExportId === jobId) {
-      activeExportId = 0
+      activeExportId = ''
       exporting = false
       exportMode = ''
       exportProgress = 0
@@ -580,7 +721,7 @@ async function saveAllBuffer() {
     category: textAt('[data-a-target="stream-game-link"],[data-a-target="stream-game-name"]'),
   }
   const recorded = Date.now()
-  const jobId = ++exportSerial
+  const jobId = crypto.randomUUID()
   activeExportId = jobId
   exporting = true
   exportMode = 'all'
@@ -655,7 +796,7 @@ async function saveAllBuffer() {
     )
   } finally {
     if (activeExportId === jobId) {
-      activeExportId = 0
+      activeExportId = ''
       exporting = false
       exportMode = ''
       exportProgress = 0
@@ -673,6 +814,7 @@ async function action(a: string) {
         break
       case 'back':
       case 'forward': {
+        dockOpen = true
         const target = s.position + (a === 'back' ? -1 : 1) * capture.p.step
         const hitStart = a === 'back' && target <= s.start + 0.05
         if (!selection || target < selection.from || target >= selection.to) stopPreviewRequest()
@@ -687,6 +829,7 @@ async function action(a: string) {
         break
       }
       case 'live':
+        dockOpen = true
         stopPreviewRequest()
         atBufferStart = false
         player.live()
@@ -705,12 +848,14 @@ async function action(a: string) {
           loopRange()
         }
         break
+      case 'toggleEditor':
       case 'clip':
-        openEditor()
+        if (selection) await minimizeEditor()
+        else openEditor()
         break
+      case 'close':
       case 'cancel':
-        closeEditor()
-        player.live()
+        closeDock()
         break
       case 'mute':
         player.toggleMute()
@@ -732,6 +877,20 @@ async function action(a: string) {
     return { message: message(e) }
   }
 }
+async function minimizeEditor() {
+  if (!selection || exporting) return
+  const wasReplay = !!player.video
+  const pos = player.position ?? selection.marker
+  const wasPaused = player.paused
+  dockOpen = true
+  closeEditor()
+  const s = status()
+  if (wasReplay && s.end - s.start >= 0.2) {
+    const target = bound(pos, s.start, Math.max(s.start, s.end - 0.8))
+    await player.seek(target, wasPaused)
+  }
+  paint()
+}
 const stopEvent = (e: Event) => e.stopPropagation()
 for (const target of [dock, toast]) {
   for (const type of ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'auxclick', 'dblclick', 'keydown', 'keyup', 'keypress'])
@@ -746,8 +905,11 @@ dock.addEventListener('click', (e) => {
     void action(a)
   }
 })
-dragHandle.onpointerdown = (e) => {
-  if (selection || e.button !== 0) return
+const noDragSelector =
+  'button,select,input,label,option,.scrub-track,.track,.resize-edge,.times,.scrub-edge,#elapsed'
+dock.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return
+  if ((e.target as Element | null)?.closest(noDragSelector)) return
   e.preventDefault()
   e.stopPropagation()
   const hostRect = host.getBoundingClientRect()
@@ -761,10 +923,10 @@ dragHandle.onpointerdown = (e) => {
     moved: false,
   }
   dock.classList.add('dragging')
-  dragHandle.setPointerCapture(e.pointerId)
-}
-dragHandle.onpointermove = (e) => {
-  if (!toolbarDrag || e.pointerId !== toolbarDrag.id || selection) return
+  dock.setPointerCapture(e.pointerId)
+})
+dock.addEventListener('pointermove', (e) => {
+  if (!toolbarDrag || e.pointerId !== toolbarDrag.id) return
   const dx = e.clientX - toolbarDrag.startX
   const dy = e.clientY - toolbarDrag.startY
   if (!toolbarDrag.moved && Math.hypot(dx, dy) < 2) return
@@ -776,8 +938,8 @@ dragHandle.onpointermove = (e) => {
     x: maxX > dockPad ? (cx - dockPad) / (maxX - dockPad) : 0,
     y: maxY > dockPad ? (cy - dockPad) / (maxY - dockPad) : 1,
   }
-  applyDockPos()
-}
+  applyDockGeometry()
+})
 function endToolbarDrag() {
   if (!toolbarDrag) return
   const moved = toolbarDrag.moved
@@ -785,17 +947,127 @@ function endToolbarDrag() {
   dock.classList.remove('dragging')
   if (moved && dockPos) void chrome.storage.local.set({ dockPos })
 }
-dragHandle.onpointerup = (e) => {
+dock.addEventListener('pointerup', (e) => {
   if (toolbarDrag?.id === e.pointerId) endToolbarDrag()
-}
-dragHandle.onpointercancel = dragHandle.onlostpointercapture = endToolbarDrag
-dragHandle.ondblclick = (e) => {
-  if (selection) return
+})
+dock.addEventListener('pointercancel', endToolbarDrag)
+dock.addEventListener('lostpointercapture', endToolbarDrag)
+dock.addEventListener('dblclick', (e) => {
+  if ((e.target as Element | null)?.closest(noDragSelector)) return
   e.preventDefault()
   e.stopPropagation()
   dockPos = undefined
-  applyDockPos()
+  applyDockGeometry()
   void chrome.storage.local.remove('dockPos')
+})
+function endResizeDrag() {
+  if (!resizeDrag) return
+  const moved = resizeDrag.moved
+  resizeDrag = undefined
+  dock.classList.remove('resizing')
+  if (moved) {
+    const update: Record<string, unknown> = {}
+    if (dockSize) update.dockSize = dockSize
+    if (dockPos) update.dockPos = dockPos
+    if (Object.keys(update).length) void chrome.storage.local.set(update)
+  }
+}
+for (const edgeEl of resizeEdges) {
+  edgeEl.onpointerdown = (e) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    const edge = edgeEl.dataset.edge as ResizeEdge
+    const hostRect = host.getBoundingClientRect()
+    const dockRect = dock.getBoundingClientRect()
+    const trackRect = track.getBoundingClientRect()
+    const baseLeft = dockRect.left - hostRect.left
+    const baseTop = dockRect.top - hostRect.top
+    resizeDrag = {
+      id: e.pointerId,
+      edge,
+      el: edgeEl,
+      startX: e.clientX,
+      startY: e.clientY,
+      baseLeft,
+      baseTop,
+      baseRight: baseLeft + dockRect.width,
+      baseBottom: baseTop + dockRect.height,
+      baseWidth: dockRect.width,
+      baseHeight: dockRect.height,
+      baseTrackH: trackRect.height || 50,
+      baseScale: dockSize?.s ?? 1,
+      expanded: !!selection,
+      moved: false,
+    }
+    dock.classList.add('resizing')
+    edgeEl.setPointerCapture(e.pointerId)
+  }
+  edgeEl.onpointermove = (e) => {
+    if (!resizeDrag || e.pointerId !== resizeDrag.id || resizeDrag.el !== edgeEl) return
+    const dx = e.clientX - resizeDrag.startX
+    const dy = e.clientY - resizeDrag.startY
+    if (!resizeDrag.moved && Math.hypot(dx, dy) < 2) return
+    resizeDrag.moved = true
+    const { hostRect, visibleH } = dockBounds()
+    const { edge } = resizeDrag
+    const hasE = edge.includes('e')
+    const hasW = edge.includes('w')
+    const hasS = edge.includes('s')
+    const hasN = edge.includes('n')
+    const nextSize: DockSize = { ...dockSize }
+    let nextLeft = resizeDrag.baseLeft
+    if (hasE) {
+      const maxW = Math.max(minDockW, Math.round(hostRect.width - resizeDrag.baseLeft - dockPad))
+      const nextW = Math.round(bound(resizeDrag.baseWidth + dx, Math.min(minDockW, maxW), maxW))
+      nextSize.w = nextW
+      dock.style.width = nextW + 'px'
+    } else if (hasW) {
+      const maxW = Math.max(minDockW, Math.round(resizeDrag.baseRight - dockPad))
+      const nextW = Math.round(bound(resizeDrag.baseWidth - dx, Math.min(minDockW, maxW), maxW))
+      nextSize.w = nextW
+      dock.style.width = nextW + 'px'
+      nextLeft = resizeDrag.baseRight - nextW
+    }
+    if (hasS || hasN) {
+      const deltaH = hasS ? dy : -dy
+      if (resizeDrag.expanded && selection) {
+        const chromeH = Math.max(0, resizeDrag.baseHeight - resizeDrag.baseTrackH)
+        const availH = hasS
+          ? Math.max(minTrackH, visibleH - resizeDrag.baseTop - dockPad - chromeH)
+          : Math.max(minTrackH, resizeDrag.baseBottom - dockPad - chromeH)
+        const nextH = Math.round(bound(resizeDrag.baseTrackH + deltaH, minTrackH, Math.min(maxTrackH, availH)))
+        nextSize.h = nextH
+        dock.style.setProperty('--track-h', nextH + 'px')
+      } else {
+        const ratio = (resizeDrag.baseHeight + deltaH) / Math.max(40, resizeDrag.baseHeight)
+        const nextS = Number(bound(resizeDrag.baseScale * ratio, minBarScale, maxBarScale).toFixed(3))
+        nextSize.s = nextS
+        dock.style.setProperty('--bar-scale', String(nextS))
+      }
+    }
+    dockSize = nextSize
+    const { dockRect, maxX, maxY } = dockBounds()
+    const rawTop = hasN ? resizeDrag.baseBottom - dockRect.height : resizeDrag.baseTop
+    const cx = bound(nextLeft, dockPad, maxX)
+    const cy = bound(rawTop, dockPad, maxY)
+    dockPos = {
+      x: maxX > dockPad ? (cx - dockPad) / (maxX - dockPad) : 0,
+      y: maxY > dockPad ? (cy - dockPad) / (maxY - dockPad) : 1,
+    }
+    applyDockGeometry()
+  }
+  edgeEl.onpointerup = (e) => {
+    if (resizeDrag?.id === e.pointerId) endResizeDrag()
+  }
+  edgeEl.onpointercancel = edgeEl.onlostpointercapture = endResizeDrag
+  edgeEl.ondblclick = (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    dockSize = undefined
+    applyDockGeometry()
+    void chrome.storage.local.remove('dockSize')
+  }
 }
 let scrubDrag: { id: number; ratio: number } | undefined
 let scrubWanted: number | undefined,
@@ -811,21 +1083,49 @@ function showScrubTip(ratio: number, s = status()) {
   scrubTip.style.left = bound(ratio, 0.06, 0.94) * 100 + '%'
   scrubTip.textContent = ratio >= 0.992 ? 'Live' : '−' + clock(behind)
 }
-async function scrubSeek(target: number, hitStart = false) {
+async function scrubSeek(target: number, hitStart = false, goLive = false) {
+  dockOpen = true
+  const s = status()
+  if (goLive) {
+    scrubWanted = undefined
+    if (!player.active && !nextLoop && !loopBusy) return
+    stopPreviewRequest()
+    atBufferStart = false
+    player.live()
+    if (selection) {
+      reveal(view, s.end, s.start, s.end)
+      draw()
+    }
+    paint()
+    return
+  }
+  if (selection) {
+    if (target < selection.from || target >= selection.to) {
+      stopPreviewRequest()
+      player.releaseLoop()
+    }
+    reveal(view, target, s.start, s.end)
+    draw()
+  }
   scrubWanted = target
   if (hitStart) {
     atBufferStart = true
-    notifyBufferEnd(status())
+    notifyBufferEnd(s)
   } else {
     atBufferStart = false
   }
   if (scrubBusy) return
   scrubBusy = true
   try {
-    while (scrubWanted != null && !selection) {
+    while (scrubWanted != null) {
       const at = scrubWanted
       scrubWanted = undefined
       await player.seek(at)
+      if (selection) {
+        const cur = status()
+        reveal(view, player.position ?? at, cur.start, cur.end)
+        draw()
+      }
     }
   } catch (e) {
     notice(message(e))
@@ -834,7 +1134,7 @@ async function scrubSeek(target: number, hitStart = false) {
   }
 }
 scrubTrack.onpointerdown = (e) => {
-  if (selection || e.button !== 0) return
+  if (e.button !== 0 || exporting) return
   e.preventDefault()
   e.stopPropagation()
   const ratio = scrubRatio(e.clientX)
@@ -845,10 +1145,9 @@ scrubTrack.onpointerdown = (e) => {
   showScrubTip(ratio, s)
   drawScrubber(s)
   const target = s.start + ratio * (s.end - s.start)
-  void scrubSeek(target, ratio <= 0.008)
+  void scrubSeek(target, ratio <= 0.008, ratio >= 0.992)
 }
 scrubTrack.onpointermove = (e) => {
-  if (selection) return
   const ratio = scrubRatio(e.clientX)
   const s = status()
   showScrubTip(ratio, s)
@@ -856,7 +1155,7 @@ scrubTrack.onpointermove = (e) => {
   scrubDrag.ratio = ratio
   drawScrubber(s)
   const target = s.start + ratio * (s.end - s.start)
-  void scrubSeek(target, ratio <= 0.008)
+  void scrubSeek(target, ratio <= 0.008, ratio >= 0.992)
 }
 function endScrubDrag() {
   if (!scrubDrag) return
@@ -874,7 +1173,7 @@ scrubTrack.onpointerleave = () => {
   if (!scrubDrag) scrubTip.hidden = true
 }
 scrubTrack.onkeydown = (e) => {
-  if (selection || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
+  if (exporting || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
   e.preventDefault()
   e.stopPropagation()
   const s = status()
@@ -886,7 +1185,8 @@ scrubTrack.onkeydown = (e) => {
         ? s.end
         : (player.position ?? s.end) + (e.key === 'ArrowLeft' ? -step : step)
   const hitStart = (e.key === 'ArrowLeft' || e.key === 'Home') && target <= s.start + 0.05
-  void scrubSeek(target, hitStart)
+  const goLive = e.key === 'End' || (e.key === 'ArrowRight' && target >= s.end - 0.65)
+  void scrubSeek(target, hitStart, goLive)
 }
 rate.onchange = () => player.setRate(Number(rate.value))
 stepSelect.onchange = () => {
@@ -924,37 +1224,46 @@ function displayButton(id: string, glyph: string, title: string) {
 function paint() {
   if (!mounted) return
   const s = status(),
-    editing = !!selection
-  dock.hidden = !editing && !s.replay
+    editing = !!selection,
+    open = dockOpen || editing || s.replay
+  dock.hidden = !open
   dock.classList.toggle('editing', editing)
-  scrubber.hidden = editing || !s.replay
-  if (editing || !capture.p.controls) clipButton.place()
-  else clipButton.place(mounted, s.replay ? transport : undefined)
+  if (open || !capture.p.controls) clipButton.place()
+  else clipButton.place(mounted)
   clipButton.button.disabled = s.end - s.start < minLength
   clipButton.button.title = `${extensionName} · Clip · ${clock(s.end - s.start)} available${capture.p.keys.clip ? ' · ' + capture.p.keys.clip : ''}`
-  if (!s.replay && !editing) {
+  if (!open) {
     stopAnimating()
     atBufferStart = false
     return
   }
   syncBounds()
+  const isLive = !s.replay
   cmd('back').title = 'Back ' + stepLabel(capture.p.step)
   cmd('forward').title = 'Forward ' + stepLabel(capture.p.step)
-  cmd('forward').disabled = liveButton.disabled = !s.replay
+  cmd('forward').disabled = isLive
+  liveButton.dataset.live = String(isLive)
+  liveButton.setAttribute('aria-pressed', String(isLive))
+  liveButton.title = isLive
+    ? 'Caught up to live'
+    : `Jump to live${capture.p.keys.live ? ' · ' + capture.p.keys.live : ''}`
+  toggleEditorButton.setAttribute('aria-expanded', String(editing))
+  toggleEditorButton.setAttribute('aria-label', editing ? 'Minimize clip timeline' : 'Expand clip timeline')
+  toggleEditorButton.disabled = exporting || (!editing && s.end - s.start < minLength)
+  toggleEditorButton.title = editing
+    ? `Minimize clip timeline${capture.p.keys.clip ? ' · ' + capture.p.keys.clip : ''}`
+    : `Expand clip timeline${capture.p.keys.clip ? ' · ' + capture.p.keys.clip : ''}`
+  toggleLabel.textContent = editing ? 'Minimize' : 'Expand'
   displayButton('play', player.paused ? 'play' : 'pause', player.paused ? 'Play' : 'Pause')
   paintVolume()
-  const preparing = editing && loopBusy
-  get('#looping').hidden = !preparing && !player.looping && !nextLoop
-  get('#looping').textContent = preparing ? 'Preparing…' : ffzPreview ? '↻ Loop · FFZ' : '↻ Loop'
-  rate.disabled = !s.replay
+  elapsedTime.hidden = isLive
+  rate.disabled = isLive
   rate.value = String(player.rate)
   const stepVal = String(capture.p.step)
   if (stepSelect.value !== stepVal) stepSelect.value = stepVal
+  drawScrubber(s)
   if (editing) draw()
-  else {
-    moveHereButton.hidden = true
-    drawScrubber(s)
-  }
+  else moveHereButton.hidden = true
   ensureAnimating()
 }
 function scrollByTime(seconds: number, room = false) {
@@ -990,15 +1299,24 @@ function stopAnimating() {
   }
 }
 function drawScrubber(s = status()) {
-  if (selection || !s.replay) return
+  if (!dockOpen && !s.replay && !selection) return
   const total = Math.max(0.001, s.end - s.start)
-  const ratio = scrubDrag ? scrubDrag.ratio : bound((s.position - s.start) / total, 0, 1)
+  const ratio = scrubDrag ? scrubDrag.ratio : s.replay ? bound((s.position - s.start) / total, 0, 1) : 1
   const pct = (ratio * 100).toFixed(2) + '%'
   scrubFill.style.width = pct
   scrubThumb.style.left = pct
+  if (selection) {
+    const clipStart = bound((selection.from - s.start) / total, 0, 1)
+    const clipEnd = bound((selection.to - s.start) / total, clipStart, 1)
+    scrubClip.hidden = false
+    scrubClip.style.left = (clipStart * 100).toFixed(2) + '%'
+    scrubClip.style.width = Math.max(0.6, (clipEnd - clipStart) * 100).toFixed(2) + '%'
+  } else {
+    scrubClip.hidden = true
+  }
   const startLabel = '−' + clock(total)
   if (scrubStart.textContent !== startLabel) scrubStart.textContent = startLabel
-  const behind = Math.max(0, s.end - (s.start + ratio * total))
+  const behind = s.replay || scrubDrag ? Math.max(0, s.end - (s.start + ratio * total)) : 0
   const elapsed = '−' + clock(behind)
   if (elapsedTime.textContent !== elapsed) elapsedTime.textContent = elapsed
   const val = (ratio * total).toFixed(1)
@@ -1009,7 +1327,7 @@ function drawScrubber(s = status()) {
     scrubTrack.setAttribute('aria-valuenow', val)
     scrubTrack.setAttribute('aria-valuetext', elapsed)
   }
-  if (!scrubDrag && player.position !== undefined) {
+  if (!scrubDrag && !selection && player.position !== undefined) {
     if (player.position > s.start + 0.6) atBufferStart = false
     else if (!atBufferStart && total >= capture.p.window - 2 && player.position <= s.start + 0.15) {
       atBufferStart = true
@@ -1022,6 +1340,7 @@ function animate(now = performance.now()) {
   if (!selection && (!player.video || dock.hidden)) return
   const interval = selection ? 1000 / 30 : 1000 / 15
   if (now - lastDraw >= interval) {
+    const s = status()
     if (selection) {
       if (drag?.moved) {
         // Keep selecting beyond an edge even if the mouse is held still.
@@ -1029,7 +1348,6 @@ function animate(now = performance.now()) {
         const edge =
           bound((drag.cursor - rect.right + 10) / 30, 0, 1) - bound((rect.left + 10 - drag.cursor) / 30, 0, 1)
         if (edge && Math.sign(edge) === Math.sign(drag.cursor - drag.x)) {
-          const s = status()
           const old = view.left
           const distance = edge * Math.min(20, view.span * 0.45) * Math.min(0.08, (now - lastDraw) / 1000)
           const limit = edge > 0 ? Math.max(old, s.end - view.span) : old
@@ -1038,9 +1356,8 @@ function animate(now = performance.now()) {
         }
       }
       draw()
-    } else {
-      drawScrubber()
     }
+    drawScrubber(s)
     lastDraw = now
   }
   frame = requestAnimationFrame(animate)
@@ -1048,7 +1365,7 @@ function animate(now = performance.now()) {
 function draw() {
   const clip = selection
   if (!clip) return
-  const { start, end, position: pos, replay } = status()
+  const { start, end, position: pos } = status()
   view.left = Math.max(view.left, start)
   const right = view.left + view.span
   const { origin, left } = view
@@ -1062,7 +1379,6 @@ function draw() {
   // Move the live fill and the playhead independently of the range.
   older.hidden = left <= start + 0.001
   newer.hidden = end <= right + 0.001
-  liveButton.disabled = !replay && newer.hidden
   future.hidden = end >= right
   future.style.left = percent(end)
   strip.hidden = clip.from > right || (clip.to < left && !(expired && older.hidden))
@@ -1074,8 +1390,6 @@ function draw() {
   needle.style.left = percent(pos)
   marker.hidden = !within(clip.marker)
   marker.style.left = percent(clip.marker)
-  const elapsed = stamp(pos - origin) + ' / ' + stamp(end - origin)
-  if (elapsedTime.textContent !== elapsed) elapsedTime.textContent = elapsed
   const point = clip.marker < start ? 'Clip point expired' : 'Clip point ' + stamp(clip.marker - origin)
   const times = expired
     ? 'Range expired · move to adjust'
@@ -1253,8 +1567,7 @@ function scan() {
     switchSrc = lastChannel && channel ? capture.video?.currentSrc || '' : ''
     lastChannel = channel
     lastSourceCheck = Date.now()
-    closeEditor()
-    player.live()
+    closeDock()
     toast.hidden = true
   }
   const video = channel ? findPlayer() : undefined
@@ -1270,9 +1583,8 @@ function scan() {
   }
   if (switchSrc && (switchSrc !== video?.currentSrc || Date.now() - lastSourceCheck > 5000)) switchSrc = ''
   capture.tick(channel, switchSrc ? undefined : video)
-  if ((player.video || selection) && (!capture.active || !capture.stats.end)) {
-    closeEditor()
-    player.live()
+  if ((dockOpen || player.video || selection) && (!capture.active || !capture.stats.end)) {
+    closeDock()
   }
   if (player.video) player.syncAudio()
   paint()
@@ -1311,8 +1623,7 @@ const ticker = setInterval(() => {
     observer.disconnect()
     lifetime.abort()
     mounted = undefined
-    closeEditor()
-    player.live()
+    closeDock()
     clipButton.place()
     host.remove()
     return
@@ -1380,10 +1691,10 @@ window.addEventListener(
       isTyping(e)
     )
       return
-    if (e.key === 'Escape' && selection) {
+    if (e.key === 'Escape' && (selection || dockOpen)) {
       e.preventDefault()
       e.stopImmediatePropagation()
-      void action('cancel')
+      void action('close')
       return
     }
     const k = keyName(e),
@@ -1449,9 +1760,10 @@ chrome.runtime.onMessage.addListener((m, _sender, respond) => {
 })
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return
-  if ('dockPos' in changes) {
-    dockPos = validDockPos(changes.dockPos.newValue)
-    applyDockPos()
+  if ('dockPos' in changes || 'dockSize' in changes) {
+    if ('dockPos' in changes) dockPos = validDockPos(changes.dockPos.newValue)
+    if ('dockSize' in changes) dockSize = validDockSize(changes.dockSize.newValue)
+    applyDockGeometry()
   }
   if (changes.settings)
     void prefs().then((p) => {
@@ -1461,8 +1773,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
       scan()
     })
 })
-void Promise.all([prefs(), chrome.storage.local.get('dockPos')]).then(([p, saved]) => {
+void Promise.all([prefs(), chrome.storage.local.get(['dockPos', 'dockSize'])]).then(([p, saved]) => {
   dockPos = validDockPos(saved.dockPos)
+  dockSize = validDockSize(saved.dockSize)
   capture.configure(p)
   ready = true
   observer.observe(document, { childList: true, subtree: true })

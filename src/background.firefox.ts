@@ -114,7 +114,7 @@ async function listStreams() {
   return targets.filter((t) => !!t).sort((a, b) => b.access - a.access)
 }
 
-const compatibleJobs = new Map<number, AbortController>()
+const compatibleJobs = new Map<string, AbortController>()
 
 async function handle(m: any, sender?: chrome.runtime.MessageSender): Promise<unknown> {
   switch (m.op) {
@@ -146,22 +146,20 @@ async function handle(m: any, sender?: chrome.runtime.MessageSender): Promise<un
     }
     case 'compatible': {
       const controller = new AbortController()
-      if (m.jobId != null) compatibleJobs.set(m.jobId, controller)
+      if (typeof m.jobId === 'string' && m.jobId) compatibleJobs.set(m.jobId, controller)
       const tabId = sender?.tab?.id
       const report = (progress: number) => {
         if (tabId != null && !controller.signal.aborted)
           void chrome.tabs.sendMessage(tabId, { op: 'export-progress', progress }).catch(() => {})
       }
-      const segments = Array.isArray(m.segments)
-        ? m.segments
-        : [{ blob: m.blob, duration: m.duration }]
       try {
         const { compatible } = await import('./transcode')
-        const result = await compatible(segments, report, controller.signal)
+        const result = await compatible(m.segments, report, controller.signal)
         if (!result?.blob) throw Error('Compatible export unavailable')
         return result
       } finally {
-        if (m.jobId != null && compatibleJobs.get(m.jobId) === controller) compatibleJobs.delete(m.jobId)
+        if (typeof m.jobId === 'string' && compatibleJobs.get(m.jobId) === controller)
+          compatibleJobs.delete(m.jobId)
       }
     }
     case 'cancel-compatible': {

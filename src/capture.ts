@@ -175,6 +175,8 @@ export class Capture {
         } else if (m.issue) this.issue = m.issue
       })
       port.postMessage({ type: 'window', seconds: this.p.window })
+      if (this.editingFrom !== undefined) port.postMessage({ type: 'edit', start: this.editingFrom })
+      this.seed()
       for (const raw of this.backlog) this.push(raw)
       this.backlog = []
     } catch (e) {

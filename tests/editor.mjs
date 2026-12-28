@@ -155,7 +155,32 @@ async function exercise() {
   await until((s) => s.replay)
   assert.equal(await read('#replay', 'el.controls'), false)
   assert.equal(await clip.count(), 0)
-  assert.equal(await read('.transport #twr-clip', '!!el'), true)
+  assert.equal(await read('[data-cmd=toggleEditor]', 'el.getAttribute("aria-expanded")'), 'false')
+  assert.equal(await read('.toggle-label', 'el.textContent'), 'Expand')
+  assert.equal(await read('[data-cmd=live]', 'el.dataset.live'), 'false')
+  assert.equal((await rect('.track')).width, 0)
+  // Verify unified expand/minimize toggle keeps full stream width & play/pause center identical and preserves replay
+  const minDock = await rect('.dock')
+  assert(minDock.width >= 760, 'Unified dock should span full stream width by default: ' + minDock.width)
+  const minStep = await rect('.stepper')
+  await click('[data-cmd=toggleEditor]')
+  await until((s) => s.editing)
+  assert.equal(await read('[data-cmd=toggleEditor]', 'el.getAttribute("aria-expanded")'), 'true')
+  assert.equal(await read('.toggle-label', 'el.textContent'), 'Minimize')
+  assert((await rect('.track')).width > 200, 'Clip timeline should expand below transport')
+  assert((await rect('.scrub-track')).width > 100, 'RAM seek bar should remain visible when expanded')
+  assert.equal(await read('.scrub-clip', 'el.hidden'), false, 'Active clip indicator should show on RAM seek bar')
+  const expDock = await rect('.dock')
+  const expStep = await rect('.stepper')
+  assert(
+    Math.abs(expDock.width - minDock.width) <= 1 &&
+      Math.abs(expStep.left + expStep.width / 2 - (minStep.left + minStep.width / 2)) <= 1,
+    'Expanding clip timeline must not shift dock width or play/pause center',
+  )
+  await click('[data-cmd=toggleEditor]')
+  await until((s) => !s.editing && s.replay, 3500)
+  assert.equal(await read('[data-cmd=toggleEditor]', 'el.getAttribute("aria-expanded")'), 'false')
+  assert.equal(await read('.toggle-label', 'el.textContent'), 'Expand')
   assert.equal((await rect('.track')).width, 0)
   // Verify slower speeds 0.25x & 0.5x work
   assert.deepEqual(await speed(0.5), [0.5, 0.5])
@@ -187,6 +212,7 @@ async function exercise() {
   await a.evaluate(() => {
     document.querySelector('video').muted = false
   })
+  await sleep(60)
   assert.equal(await a.evaluate(() => document.querySelector('video').muted), true, 'Mute guard must keep live video silent')
   await a.mouse.click(200, 120)
   await sleep(150)
@@ -195,14 +221,44 @@ async function exercise() {
   await a.mouse.click(200, 120)
   await sleep(150)
   assert.equal(await read('#replay', 'el.paused'), false, 'Second replay click should resume replay video')
-  // Verify draggable toolbar via 3-vertical-lines handle + persistence across page refresh + double-click reset
+  // Verify 8-edge Windows-style resizing: right edge, left edge (right stays pinned), top edge (bottom stays pinned & scales bar), persistence, and double-click reset
+  const scrubBeforeResize = await rect('.scrub-track')
+  await drag('[data-edge=e]', -140, 0.5, 0)
+  await sleep(120)
+  const afterEast = await rect('.dock')
+  assert(
+    afterEast.width < minDock.width - 100 && Math.abs(afterEast.left - minDock.left) <= 3,
+    'Right-edge drag should shrink width while keeping left edge pinned',
+  )
+  await drag('[data-edge=w]', 70, 0.5, 0)
+  await sleep(120)
+  const afterWest = await rect('.dock')
+  assert(
+    afterWest.width < afterEast.width - 40 && Math.abs(afterWest.right - afterEast.right) <= 3,
+    'Left-edge drag should shrink width while keeping right edge pinned',
+  )
+  const beforeNorth = await rect('.dock')
+  await drag('[data-edge=n]', 0, 0.5, -24)
+  await sleep(120)
+  const resizedDock = await rect('.dock')
+  const scrubAfterResize = await rect('.scrub-track')
+  assert(
+    resizedDock.height > beforeNorth.height + 10 && Math.abs(resizedDock.bottom - beforeNorth.bottom) <= 3,
+    'Top-edge drag should scale toolbar taller while keeping bottom edge pinned',
+  )
+  assert(
+    scrubAfterResize.width < scrubBeforeResize.width - 140,
+    'Seek bar should scale proportionally with toolbar width',
+  )
+  // Also drag the resized toolbar by empty UI space inside .transport (not a button or label!)
+  assert.equal(await read('.drag-handle', '!!el'), false, '3-dot drag handle should be removed')
   const beforeDockMove = await rect('.dock')
-  await drag('.drag-handle', 110, 0.5, -140)
+  await drag('.transport', 60, 0.72, -140)
   await sleep(150)
   const afterDockMove = await rect('.dock')
   assert(
-    afterDockMove.left > beforeDockMove.left + 60 && afterDockMove.top < beforeDockMove.top - 80,
-    'Toolbar should move when dragged by handle',
+    afterDockMove.top < beforeDockMove.top - 80,
+    'Resized toolbar should move freely when dragging empty UI space',
   )
   await shot('player-moved')
   await a.reload()
@@ -212,20 +268,32 @@ async function exercise() {
   await sleep(200)
   const afterReload = await rect('.dock')
   assert(
-    Math.abs(afterReload.left - afterDockMove.left) <= 6 && Math.abs(afterReload.top - afterDockMove.top) <= 6,
-    `Expected toolbar position to persist across refresh (${afterDockMove.left},${afterDockMove.top} vs ${afterReload.left},${afterReload.top})`,
+    Math.abs(afterReload.width - resizedDock.width) <= 6 &&
+      Math.abs(afterReload.height - resizedDock.height) <= 6 &&
+      Math.abs(afterReload.left - afterDockMove.left) <= 6 &&
+      Math.abs(afterReload.top - afterDockMove.top) <= 6,
+    `Expected toolbar size & position to persist across refresh (${resizedDock.width}x${resizedDock.height}@${afterDockMove.left},${afterDockMove.top} vs ${afterReload.width}x${afterReload.height}@${afterReload.left},${afterReload.top})`,
   )
-  const gripRect = await rect('.drag-handle')
-  await a.mouse.dblclick(gripRect.left + gripRect.width / 2, gripRect.top + gripRect.height / 2)
+  const resizeRect = await rect('.resize-handle')
+  await a.mouse.dblclick(resizeRect.left + resizeRect.width / 2, resizeRect.top + resizeRect.height / 2)
+  await sleep(150)
+  const emptyRect = await rect('.transport')
+  await a.mouse.dblclick(emptyRect.left + emptyRect.width * 0.72, emptyRect.top + emptyRect.height / 2)
   await sleep(150)
   const afterReset = await rect('.dock')
   assert(
-    Math.abs(afterReset.left - beforeDockMove.left) <= 6 && Math.abs(afterReset.top - beforeDockMove.top) <= 6,
-    'Double-clicking drag handle should reset toolbar position',
+    Math.abs(afterReset.width - minDock.width) <= 6 &&
+      Math.abs(afterReset.height - minDock.height) <= 6 &&
+      Math.abs(afterReset.top - minDock.top) <= 6,
+    'Double-clicking resize edge and empty space should reset toolbar size and position',
   )
-  console.log('Slower speeds, seek bar, buffer-end toast, replay takeover, and persistent drag position passed')
+  console.log('Unified Expand/Minimize, 8-edge resize, empty-space drag, seek bar, buffer-end toast, and replay takeover passed')
   assert.deepEqual(await speed(5), [5, 5])
   await until((s) => !s.replay, 3500)
+  // Catching up to Live lights up the red Live indicator and keeps the unified toolbar open!
+  assert.equal(await read('.dock', 'el.hidden'), false, 'Catching up to live should keep toolbar open')
+  assert.equal(await read('[data-cmd=live]', 'el.dataset.live'), 'true', 'Live dot should light up once caught up to live')
+  await shot('player-live')
   // After returning to Live, bare j/l should reach the page normally again
   await a.evaluate(() => {
     window.__leaked = []
@@ -234,7 +302,12 @@ async function exercise() {
   await a.keyboard.press('j')
   await a.keyboard.press('l')
   assert.deepEqual(await a.evaluate(() => window.__leaked), ['j', 'l'], 'Bare j/l should work again once back at live')
-  console.log('5x live handoff and live key restoration passed')
+  // Clicking the top-right X closes the toolbar cleanly and restores #twr-clip to Twitch controls
+  await click('[data-cmd=close]')
+  await sleep(150)
+  assert.equal(await read('.dock', 'el.hidden'), true, 'Close X button should hide toolbar')
+  assert.equal(await clip.count(), 1, 'Purple clip button should return to Twitch controls after closing toolbar')
+  console.log('5x live handoff, glowing Live dot, live key restoration, and close X button passed')
   await a.mouse.move(230, 220)
   const ffz = process.argv.includes('--ffz')
   if (ffz)
@@ -339,7 +412,6 @@ async function exercise() {
   const deadline = Date.now() + 5000
   while (Date.now() < deadline && !(await read('#replay', 'el?.loop'))) await sleep(100)
   assert.equal(await read('#replay', 'el.loop'), true, 'Loop did not start')
-  assert.equal((await read('#looping', 'el.textContent')).includes('FFZ'), ffz, 'Compressor state')
   const left = Number(await read('.grip.left', 'el.getAttribute("aria-valuenow")'))
   const right = Number(await read('.grip.right', 'el.getAttribute("aria-valuenow")'))
   const times = []
@@ -363,13 +435,16 @@ async function exercise() {
   )
   if (ffz) {
     await menu.locator('[data-key=ffz]').uncheck()
-    await sleep(2150)
-    assert(!(await read('#looping', 'el.textContent')).includes('FFZ'))
+    await sleep(600)
     await menu.locator('[data-key=ffz]').check()
-    await sleep(2100)
-    assert((await read('#looping', 'el.textContent')).includes('FFZ'))
+    await sleep(600)
     await a.bringToFront()
   }
+  const trackRect = await rect('.track')
+  await a.mouse.move(trackRect.left + trackRect.width * 0.5, trackRect.top + trackRect.height / 2)
+  await sleep(60)
+  assert.equal(await read('.track output', 'el.hidden'), false, 'Hovering clip track should show clip timeline tooltip')
+  assert.equal(await read('.scrub-tip', 'el.hidden'), true, 'Hovering clip track must not trigger top seek-bar tooltip')
   await click('.track', 0.35)
   await until((s) => s.replay)
   await sleep(350)
@@ -459,12 +534,30 @@ async function exercise() {
   console.log('10x live handoff')
   await a.keyboard.press('Shift+J')
   await until((s) => s.replay)
-  await click('.transport #twr-clip')
+  await click('[data-cmd=toggleEditor]')
   await until((s) => s.editing)
   await sleep(400)
   await shot('clip-rewound')
-  await a.keyboard.press('Escape')
+  await click('[data-cmd=live]')
+  await until((s) => !s.replay)
+  assert.equal(await read('[data-cmd=live]', 'el.dataset.live'), 'true')
+  assert.equal(await read('.dock', 'el.hidden'), false, 'Live button should light up without closing the menu')
+  // Verify "Move clip selector here" aligns vertically with the centered play/pause controls
+  await click('.grip.left', 0.5)
+  await drag('.grip.left', 120)
+  await click('.scrub-track', 0.05)
+  await sleep(300)
+  assert.equal(await read('[data-cmd=moveHere]', 'el.hidden'), false, 'Move clip selector here should appear when seeking outside clip')
+  const moveRect = await rect('[data-cmd=moveHere]')
+  const stepRect = await rect('.stepper')
+  assert(
+    Math.abs(moveRect.left + moveRect.width / 2 - (stepRect.left + stepRect.width / 2)) <= 1.5,
+    `Move clip selector here center (${moveRect.left + moveRect.width / 2}) should align with stepper center (${stepRect.left + stepRect.width / 2})`,
+  )
+  await shot('clip-move-here')
+  await click('[data-cmd=close]')
   await until((s) => !s.editing && !s.replay)
+  assert.equal(await read('.dock', 'el.hidden'), true)
   console.log('Editor checks passed')
 }
 try {

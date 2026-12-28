@@ -23,7 +23,9 @@ import {
   ram,
   request,
   rewindSeconds,
+  seekSteps,
   size,
+  stepLabel,
   type Action,
   type Prefs,
   type Status,
@@ -266,7 +268,7 @@ export async function settings(root: HTMLElement) {
       'section',
       undefined,
       el('h2', undefined, 'Replay controls'),
-      select('step', 'Seek interval', [2, 5, 10, 15, 20, 30, 60], ['2 sec', '5 sec', '10 sec', '15 sec', '20 sec', '30 sec', '1 min']),
+      select('step', 'Seek interval', [...seekSteps], seekSteps.map(stepLabel)),
       check('notify', 'Save notifications', p.notify),
       check('controls', 'Show purple clip button on player', p.controls),
     ),
@@ -638,9 +640,20 @@ export async function settings(root: HTMLElement) {
     void updateSaveAll()
     void updateActualRam()
   }, 1000)
+  const onStorageChanged = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+    if (area !== 'local' || !changes.settings) return
+    void prefs().then((next) => {
+      if (next.step === p.step) return
+      p.step = next.step
+      const stepEl = root.querySelector<HTMLSelectElement>('[data-key=step]')
+      if (stepEl) stepEl.value = String(p.step)
+    })
+  }
+  chrome.storage.onChanged.addListener(onStorageChanged)
   let flushed = false
   const flushEmptyCustom = () => {
     clearInterval(poll)
+    chrome.storage.onChanged.removeListener(onStorageChanged)
     if (flushed || !emptyCustom) return
     flushed = true
     p.window = defaults.window

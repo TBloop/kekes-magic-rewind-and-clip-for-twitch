@@ -6,17 +6,23 @@ import { Capture, findPlayer, playerSelector } from './capture'
 import {
   actions,
   bound,
+  bufferSpanLabel,
   channelAt,
   clock,
+  duration,
   extensionName,
   hms,
   message,
   prefs,
   request,
+  seekStep,
+  seekSteps,
   size,
+  stepLabel,
   type Result,
+  type Status,
 } from './shared'
-import { btn, el, icon, isTyping, keyName } from './ui'
+import { btn, el, icon, isTyping, keyName, svgEl } from './ui'
 import { Playback } from './playback'
 import {
   adjust,
@@ -45,6 +51,47 @@ shadow.replaceChildren(
     { class: 'dock', hidden: true },
     el(
       'div',
+      {
+        class: 'drag-handle',
+        role: 'button',
+        tabindex: -1,
+        'aria-label': 'Drag to move toolbar',
+        title: 'Drag to move toolbar · Double-click to reset',
+      },
+      svgEl(
+        'svg',
+        {
+          width: 8,
+          height: 22,
+          viewBox: '0 0 8 22',
+          fill: 'currentColor',
+          'aria-hidden': 'true',
+        },
+        svgEl('circle', { cx: 4, cy: 4, r: 1.75 }),
+        svgEl('circle', { cx: 4, cy: 11, r: 1.75 }),
+        svgEl('circle', { cx: 4, cy: 18, r: 1.75 }),
+      ),
+    ),
+    el(
+      'div',
+      { class: 'scrubber', hidden: true },
+      el('span', { class: 'scrub-edge scrub-start' }),
+      el(
+        'div',
+        {
+          class: 'scrub-track',
+          role: 'slider',
+          tabindex: 0,
+          'aria-label': 'Seek rewind buffer',
+        },
+        el('div', { class: 'scrub-fill' }),
+        el('div', { class: 'scrub-thumb' }),
+        el('output', { class: 'scrub-tip', hidden: true }),
+      ),
+      el('span', { class: 'scrub-edge scrub-live' }, 'Live'),
+    ),
+    el(
+      'div',
       { class: 'transport' },
       el(
         'div',
@@ -56,11 +103,29 @@ shadow.replaceChildren(
           el('input', { type: 'range', min: 0, max: 100, step: 1, 'aria-label': 'Volume' }),
         ),
         el(
-          'select',
-          { 'aria-label': 'Playback speed', title: 'Playback speed' },
-          ...[1, 1.25, 1.5, 2, 5, 10].map((n) => el('option', { value: n }, n + '×')),
+          'label',
+          { class: 'ctrl', title: 'Playback speed' },
+          el('span', undefined, 'Speed'),
+          el(
+            'select',
+            { class: 'rate', 'aria-label': 'Playback speed' },
+            ...[0.25, 0.5, 1, 1.25, 1.5, 2, 5, 10].map((n) =>
+              el('option', { value: n, selected: n === 1 }, n + '×'),
+            ),
+          ),
+          icon('down'),
         ),
-        el('button', { type: 'button', 'data-cmd': 'moveHere', class: 'move-here', hidden: true }, 'Move clip selector here'),
+        el(
+          'label',
+          { class: 'ctrl', title: 'Rewind / forward interval' },
+          el('span', undefined, 'Seek'),
+          el(
+            'select',
+            { class: 'step', 'aria-label': 'Rewind interval' },
+            ...seekSteps.map((n) => el('option', { value: n }, stepLabel(n))),
+          ),
+          icon('down'),
+        ),
       ),
       el('div', { class: 'stepper' }, btn('back', 'Rewind'), btn('play', 'Play or pause', 'pause'), btn('forward', 'Forward')),
       el(
@@ -99,6 +164,7 @@ shadow.replaceChildren(
         'div',
         { class: 'foot' },
         el('div', { class: 'times' }, el('span', { id: 'point' }), el('span', { id: 'span' })),
+        el('button', { type: 'button', 'data-cmd': 'moveHere', class: 'move-here', hidden: true }, 'Move clip selector here'),
         el(
           'div',
           { class: 'finish' },
@@ -114,13 +180,21 @@ shadow.replaceChildren(
 const get = <T extends HTMLElement = HTMLElement>(s: string) => shadow.querySelector<T>(s)!
 const dock = get('.dock'),
   toast = get('.toast'),
-  editor = get('.editor')
+  editor = get('.editor'),
+  scrubber = get('.scrubber'),
+  scrubTrack = get('.scrub-track'),
+  scrubFill = get('.scrub-fill'),
+  scrubThumb = get('.scrub-thumb'),
+  scrubTip = get('.scrub-tip'),
+  scrubStart = get('.scrub-start'),
+  dragHandle = get('.drag-handle')
 const track = get('.track'),
   strip = get('.selection'),
   needle = get('.needle'),
   marker = get('.marker'),
   tip = get('output')
-const rate = get<HTMLSelectElement>('.listen select')
+const rate = get<HTMLSelectElement>('.listen select.rate')
+const stepSelect = get<HTMLSelectElement>('.listen select.step')
 const volume = get<HTMLInputElement>('.volume input')
 const older = get<HTMLButtonElement>('.older'),
   newer = get<HTMLButtonElement>('.newer'),
@@ -165,6 +239,50 @@ function syncBounds() {
     lastCutBottom = cut
     host.style.setProperty('--cut-bottom', cut + 'px')
   }
+  applyDockPos()
+}
+type DockPos = { x: number; y: number }
+const dockPad = 8
+let dockPos: DockPos | undefined
+let toolbarDrag:
+  | {
+      id: number
+      startX: number
+      startY: number
+      baseLeft: number
+      baseTop: number
+      moved: boolean
+    }
+  | undefined
+function validDockPos(v: unknown): DockPos | undefined {
+  if (!v || typeof v !== 'object') return undefined
+  const { x, y } = v as { x?: unknown; y?: unknown }
+  if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y))
+    return undefined
+  return { x: bound(x, 0, 1), y: bound(y, 0, 1) }
+}
+function dockBounds() {
+  const hostRect = host.getBoundingClientRect()
+  const dockRect = dock.getBoundingClientRect()
+  const visibleH = Math.max(dockRect.height + dockPad * 2, hostRect.height - Math.max(0, lastCutBottom))
+  const maxX = Math.max(dockPad, hostRect.width - dockRect.width - dockPad)
+  const maxY = Math.max(dockPad, visibleH - dockRect.height - dockPad)
+  return { hostRect, dockRect, maxX, maxY }
+}
+function applyDockPos() {
+  if (selection || dock.hidden || !dockPos) {
+    dock.style.left = ''
+    dock.style.top = ''
+    dock.style.bottom = ''
+    return
+  }
+  const { hostRect, dockRect, maxX, maxY } = dockBounds()
+  if (hostRect.width <= 0 || dockRect.width <= 0) return
+  const left = Math.round(dockPad + dockPos.x * (maxX - dockPad))
+  const top = Math.round(dockPad + dockPos.y * (maxY - dockPad))
+  dock.style.left = left + 'px'
+  dock.style.top = top + 'px'
+  dock.style.bottom = 'auto'
 }
 let toastTimer = 0,
   frame = 0,
@@ -189,13 +307,13 @@ type Drag = {
 }
 let drag: Drag | undefined
 
-function notice(title: string, detail = '', downloadId?: number, force = false) {
+function notice(title: string, detail = '', downloadId?: number, force = false, ttl = 6000) {
   const saved = downloadId !== undefined
   if (!force && !capture.p.notify && saved) return
   toast.hidden = false
   toast.replaceChildren(
     el('b', undefined, saved && icon('check'), title),
-    el('p', undefined, detail),
+    detail && el('p', undefined, detail),
     el(
       'div',
       { class: 'tools' },
@@ -204,6 +322,7 @@ function notice(title: string, detail = '', downloadId?: number, force = false) 
     ),
   )
   toast.onclick = async (e) => {
+    e.stopPropagation()
     const a = (e.target as HTMLElement).closest('button')?.dataset.cmd
     if (!a) return
     toast.hidden = true
@@ -215,7 +334,20 @@ function notice(title: string, detail = '', downloadId?: number, force = false) 
       }
   }
   clearTimeout(toastTimer)
-  toastTimer = window.setTimeout(() => (toast.hidden = true), 6000)
+  toastTimer = window.setTimeout(() => (toast.hidden = true), ttl)
+}
+let atBufferStart = false,
+  lastBufferEndNotice = 0
+function notifyBufferEnd(s: Status) {
+  const now = Date.now()
+  if (now - lastBufferEndNotice < 1200 && !toast.hidden) return
+  lastBufferEndNotice = now
+  const span = Math.max(1, s.end - s.start)
+  const detail =
+    span < capture.p.window - 2
+      ? `Buffer fills up to ${duration(capture.p.window)} as the stream plays.`
+      : 'Increase Rewind length in extension settings for a longer buffer.'
+  notice(`End of ${bufferSpanLabel(span)} buffer reached`, detail, undefined, true, 3500)
 }
 function status() {
   return capture.status(player.position)
@@ -333,7 +465,8 @@ function openEditor() {
   capture.holdForClip(s.start)
   editor.hidden = false
   toast.hidden = true
-  animate()
+  ensureAnimating()
+  loopRange()
 }
 function closeEditor() {
   if (!selection) return
@@ -351,7 +484,6 @@ function closeEditor() {
   capture.holdForClip()
   editor.hidden = true
   tip.hidden = true
-  cancelAnimationFrame(frame)
   paint()
 }
 const textAt = (s: string) => document.querySelector(s)?.textContent?.trim() || ''
@@ -540,14 +672,23 @@ async function action(a: string) {
         scan()
         break
       case 'back':
-      case 'forward':
+      case 'forward': {
         const target = s.position + (a === 'back' ? -1 : 1) * capture.p.step
+        const hitStart = a === 'back' && target <= s.start + 0.05
         if (!selection || target < selection.from || target >= selection.to) stopPreviewRequest()
         await player.seek(target)
+        if (hitStart) {
+          atBufferStart = true
+          notifyBufferEnd(status())
+        } else if (a === 'forward') {
+          atBufferStart = false
+        }
         if (selection) reveal(view, player.position ?? s.end, s.start, s.end)
         break
+      }
       case 'live':
         stopPreviewRequest()
+        atBufferStart = false
         player.live()
         if (selection) reveal(view, s.end, s.start, s.end)
         break
@@ -591,13 +732,170 @@ async function action(a: string) {
     return { message: message(e) }
   }
 }
+const stopEvent = (e: Event) => e.stopPropagation()
+for (const target of [dock, toast]) {
+  for (const type of ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'auxclick', 'dblclick', 'keydown', 'keyup', 'keypress'])
+    target.addEventListener(type, stopEvent)
+}
 dock.addEventListener('click', (e) => {
   e.stopPropagation()
-  const a = (e.target as HTMLElement).closest('button')?.dataset.cmd
-  if (a) void action(a)
+  const button = (e.target as HTMLElement).closest('button')
+  const a = button?.dataset.cmd
+  if (a) {
+    if (e.detail > 0) button.blur()
+    void action(a)
+  }
 })
-dock.addEventListener('dblclick', (e) => e.stopPropagation())
+dragHandle.onpointerdown = (e) => {
+  if (selection || e.button !== 0) return
+  e.preventDefault()
+  e.stopPropagation()
+  const hostRect = host.getBoundingClientRect()
+  const dockRect = dock.getBoundingClientRect()
+  toolbarDrag = {
+    id: e.pointerId,
+    startX: e.clientX,
+    startY: e.clientY,
+    baseLeft: dockRect.left - hostRect.left,
+    baseTop: dockRect.top - hostRect.top,
+    moved: false,
+  }
+  dock.classList.add('dragging')
+  dragHandle.setPointerCapture(e.pointerId)
+}
+dragHandle.onpointermove = (e) => {
+  if (!toolbarDrag || e.pointerId !== toolbarDrag.id || selection) return
+  const dx = e.clientX - toolbarDrag.startX
+  const dy = e.clientY - toolbarDrag.startY
+  if (!toolbarDrag.moved && Math.hypot(dx, dy) < 2) return
+  toolbarDrag.moved = true
+  const { maxX, maxY } = dockBounds()
+  const cx = bound(toolbarDrag.baseLeft + dx, dockPad, maxX)
+  const cy = bound(toolbarDrag.baseTop + dy, dockPad, maxY)
+  dockPos = {
+    x: maxX > dockPad ? (cx - dockPad) / (maxX - dockPad) : 0,
+    y: maxY > dockPad ? (cy - dockPad) / (maxY - dockPad) : 1,
+  }
+  applyDockPos()
+}
+function endToolbarDrag() {
+  if (!toolbarDrag) return
+  const moved = toolbarDrag.moved
+  toolbarDrag = undefined
+  dock.classList.remove('dragging')
+  if (moved && dockPos) void chrome.storage.local.set({ dockPos })
+}
+dragHandle.onpointerup = (e) => {
+  if (toolbarDrag?.id === e.pointerId) endToolbarDrag()
+}
+dragHandle.onpointercancel = dragHandle.onlostpointercapture = endToolbarDrag
+dragHandle.ondblclick = (e) => {
+  if (selection) return
+  e.preventDefault()
+  e.stopPropagation()
+  dockPos = undefined
+  applyDockPos()
+  void chrome.storage.local.remove('dockPos')
+}
+let scrubDrag: { id: number; ratio: number } | undefined
+let scrubWanted: number | undefined,
+  scrubBusy = false
+function scrubRatio(clientX: number) {
+  const rect = scrubTrack.getBoundingClientRect()
+  return rect.width > 0 ? bound((clientX - rect.left) / rect.width, 0, 1) : 1
+}
+function showScrubTip(ratio: number, s = status()) {
+  const total = Math.max(0, s.end - s.start)
+  const behind = Math.max(0, (1 - ratio) * total)
+  scrubTip.hidden = false
+  scrubTip.style.left = bound(ratio, 0.06, 0.94) * 100 + '%'
+  scrubTip.textContent = ratio >= 0.992 ? 'Live' : '−' + clock(behind)
+}
+async function scrubSeek(target: number, hitStart = false) {
+  scrubWanted = target
+  if (hitStart) {
+    atBufferStart = true
+    notifyBufferEnd(status())
+  } else {
+    atBufferStart = false
+  }
+  if (scrubBusy) return
+  scrubBusy = true
+  try {
+    while (scrubWanted != null && !selection) {
+      const at = scrubWanted
+      scrubWanted = undefined
+      await player.seek(at)
+    }
+  } catch (e) {
+    notice(message(e))
+  } finally {
+    scrubBusy = false
+  }
+}
+scrubTrack.onpointerdown = (e) => {
+  if (selection || e.button !== 0) return
+  e.preventDefault()
+  e.stopPropagation()
+  const ratio = scrubRatio(e.clientX)
+  const s = status()
+  scrubDrag = { id: e.pointerId, ratio }
+  scrubTrack.classList.add('active')
+  scrubTrack.setPointerCapture(e.pointerId)
+  showScrubTip(ratio, s)
+  drawScrubber(s)
+  const target = s.start + ratio * (s.end - s.start)
+  void scrubSeek(target, ratio <= 0.008)
+}
+scrubTrack.onpointermove = (e) => {
+  if (selection) return
+  const ratio = scrubRatio(e.clientX)
+  const s = status()
+  showScrubTip(ratio, s)
+  if (!scrubDrag || e.pointerId !== scrubDrag.id) return
+  scrubDrag.ratio = ratio
+  drawScrubber(s)
+  const target = s.start + ratio * (s.end - s.start)
+  void scrubSeek(target, ratio <= 0.008)
+}
+function endScrubDrag() {
+  if (!scrubDrag) return
+  const hitStart = scrubDrag.ratio <= 0.008
+  scrubDrag = undefined
+  scrubTrack.classList.remove('active')
+  scrubTip.hidden = true
+  if (hitStart) notifyBufferEnd(status())
+}
+scrubTrack.onpointerup = (e) => {
+  if (scrubDrag?.id === e.pointerId) endScrubDrag()
+}
+scrubTrack.onpointercancel = scrubTrack.onlostpointercapture = endScrubDrag
+scrubTrack.onpointerleave = () => {
+  if (!scrubDrag) scrubTip.hidden = true
+}
+scrubTrack.onkeydown = (e) => {
+  if (selection || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
+  e.preventDefault()
+  e.stopPropagation()
+  const s = status()
+  const step = e.shiftKey ? capture.p.step : Math.min(capture.p.step, 2)
+  const target =
+    e.key === 'Home'
+      ? s.start
+      : e.key === 'End'
+        ? s.end
+        : (player.position ?? s.end) + (e.key === 'ArrowLeft' ? -step : step)
+  const hitStart = (e.key === 'ArrowLeft' || e.key === 'Home') && target <= s.start + 0.05
+  void scrubSeek(target, hitStart)
+}
 rate.onchange = () => player.setRate(Number(rate.value))
+stepSelect.onchange = () => {
+  const next = seekStep(Number(stepSelect.value))
+  capture.p = { ...capture.p, step: next }
+  paint()
+  void prefs().then((current) => chrome.storage.local.set({ settings: { ...current, step: next } }))
+}
+rate.onkeydown = stepSelect.onkeydown = (event) => event.stopPropagation()
 function paintVolume() {
   const percent = Math.round(player.volume * 100)
   const label = percent + '%'
@@ -629,14 +927,19 @@ function paint() {
     editing = !!selection
   dock.hidden = !editing && !s.replay
   dock.classList.toggle('editing', editing)
+  scrubber.hidden = editing || !s.replay
   if (editing || !capture.p.controls) clipButton.place()
   else clipButton.place(mounted, s.replay ? transport : undefined)
   clipButton.button.disabled = s.end - s.start < minLength
   clipButton.button.title = `${extensionName} · Clip · ${clock(s.end - s.start)} available${capture.p.keys.clip ? ' · ' + capture.p.keys.clip : ''}`
-  if (!s.replay && !editing) return
+  if (!s.replay && !editing) {
+    stopAnimating()
+    atBufferStart = false
+    return
+  }
   syncBounds()
-  cmd('back').title = 'Back ' + capture.p.step + ' seconds'
-  cmd('forward').title = 'Forward ' + capture.p.step + ' seconds'
+  cmd('back').title = 'Back ' + stepLabel(capture.p.step)
+  cmd('forward').title = 'Forward ' + stepLabel(capture.p.step)
   cmd('forward').disabled = liveButton.disabled = !s.replay
   displayButton('play', player.paused ? 'play' : 'pause', player.paused ? 'Play' : 'Pause')
   paintVolume()
@@ -645,11 +948,14 @@ function paint() {
   get('#looping').textContent = preparing ? 'Preparing…' : ffzPreview ? '↻ Loop · FFZ' : '↻ Loop'
   rate.disabled = !s.replay
   rate.value = String(player.rate)
+  const stepVal = String(capture.p.step)
+  if (stepSelect.value !== stepVal) stepSelect.value = stepVal
   if (editing) draw()
   else {
     moveHereButton.hidden = true
-    elapsedTime.textContent = '−' + clock(Math.max(0, s.end - s.position))
+    drawScrubber(s)
   }
+  ensureAnimating()
 }
 function scrollByTime(seconds: number, room = false) {
   if (!selection || drag) return
@@ -674,24 +980,67 @@ track.addEventListener(
   { passive: false },
 )
 let lastDraw = 0
-function animate(now = performance.now()) {
-  if (!selection) return
-  if (now - lastDraw >= 1000 / 30) {
-    if (drag?.moved) {
-      // Keep selecting beyond an edge even if the mouse is held still.
-      const rect = track.getBoundingClientRect()
-      const edge =
-        bound((drag.cursor - rect.right + 10) / 30, 0, 1) - bound((rect.left + 10 - drag.cursor) / 30, 0, 1)
-      if (edge && Math.sign(edge) === Math.sign(drag.cursor - drag.x)) {
-        const s = status()
-        const old = view.left
-        const distance = edge * Math.min(20, view.span * 0.45) * Math.min(0.08, (now - lastDraw) / 1000)
-        const limit = edge > 0 ? Math.max(old, s.end - view.span) : old
-        view.left = bound(old + distance, s.start, limit)
-        if (old !== view.left || (edge > 0 && drag.part !== 'seek')) updateDrag(drag)
-      }
+function ensureAnimating() {
+  if (!frame && (selection || (player.video && !dock.hidden))) frame = requestAnimationFrame(animate)
+}
+function stopAnimating() {
+  if (frame) {
+    cancelAnimationFrame(frame)
+    frame = 0
+  }
+}
+function drawScrubber(s = status()) {
+  if (selection || !s.replay) return
+  const total = Math.max(0.001, s.end - s.start)
+  const ratio = scrubDrag ? scrubDrag.ratio : bound((s.position - s.start) / total, 0, 1)
+  const pct = (ratio * 100).toFixed(2) + '%'
+  scrubFill.style.width = pct
+  scrubThumb.style.left = pct
+  const startLabel = '−' + clock(total)
+  if (scrubStart.textContent !== startLabel) scrubStart.textContent = startLabel
+  const behind = Math.max(0, s.end - (s.start + ratio * total))
+  const elapsed = '−' + clock(behind)
+  if (elapsedTime.textContent !== elapsed) elapsedTime.textContent = elapsed
+  const val = (ratio * total).toFixed(1)
+  const max = total.toFixed(1)
+  if (scrubTrack.getAttribute('aria-valuetext') !== elapsed || scrubTrack.getAttribute('aria-valuemax') !== max) {
+    scrubTrack.setAttribute('aria-valuemin', '0')
+    scrubTrack.setAttribute('aria-valuemax', max)
+    scrubTrack.setAttribute('aria-valuenow', val)
+    scrubTrack.setAttribute('aria-valuetext', elapsed)
+  }
+  if (!scrubDrag && player.position !== undefined) {
+    if (player.position > s.start + 0.6) atBufferStart = false
+    else if (!atBufferStart && total >= capture.p.window - 2 && player.position <= s.start + 0.15) {
+      atBufferStart = true
+      notifyBufferEnd(s)
     }
-    draw()
+  }
+}
+function animate(now = performance.now()) {
+  frame = 0
+  if (!selection && (!player.video || dock.hidden)) return
+  const interval = selection ? 1000 / 30 : 1000 / 15
+  if (now - lastDraw >= interval) {
+    if (selection) {
+      if (drag?.moved) {
+        // Keep selecting beyond an edge even if the mouse is held still.
+        const rect = track.getBoundingClientRect()
+        const edge =
+          bound((drag.cursor - rect.right + 10) / 30, 0, 1) - bound((rect.left + 10 - drag.cursor) / 30, 0, 1)
+        if (edge && Math.sign(edge) === Math.sign(drag.cursor - drag.x)) {
+          const s = status()
+          const old = view.left
+          const distance = edge * Math.min(20, view.span * 0.45) * Math.min(0.08, (now - lastDraw) / 1000)
+          const limit = edge > 0 ? Math.max(old, s.end - view.span) : old
+          view.left = bound(old + distance, s.start, limit)
+          if (old !== view.left || (edge > 0 && drag.part !== 'seek')) updateDrag(drag)
+        }
+      }
+      draw()
+    } else {
+      drawScrubber()
+    }
     lastDraw = now
   }
   frame = requestAnimationFrame(animate)
@@ -978,7 +1327,47 @@ window.addEventListener('resize', syncBounds, { passive: true, signal: lifetime.
 window.addEventListener('scroll', syncBounds, { passive: true, capture: true, signal: lifetime.signal })
 const resizeObserver = new ResizeObserver(syncBounds)
 resizeObserver.observe(host)
+resizeObserver.observe(dock)
 lifetime.signal.addEventListener('abort', () => resizeObserver.disconnect(), { once: true })
+const blockedReplayCodes = new Set([
+  'KeyJ',
+  'KeyL',
+  'KeyK',
+  'KeyM',
+  'Space',
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'Home',
+  'End',
+  'Comma',
+  'Period',
+  'Digit0',
+  'Digit1',
+  'Digit2',
+  'Digit3',
+  'Digit4',
+  'Digit5',
+  'Digit6',
+  'Digit7',
+  'Digit8',
+  'Digit9',
+  'MediaPlayPause',
+  'MediaTrackPrevious',
+  'MediaTrackNext',
+])
+function shadowControlHandlesKey(e: KeyboardEvent) {
+  const focused = shadow.activeElement
+  if (!focused) return false
+  if (
+    focused.matches('select,input,[role="slider"]') &&
+    ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Space', 'Enter'].includes(e.code)
+  )
+    return true
+  if (focused.matches('button') && (e.code === 'Space' || e.code === 'Enter')) return true
+  return false
+}
 window.addEventListener(
   'keydown',
   (e) => {
@@ -999,13 +1388,47 @@ window.addEventListener(
     }
     const k = keyName(e),
       a = actions.find((a) => k && capture.p.keys[a] === k)
-    if (!a) return
-    e.preventDefault()
-    e.stopImmediatePropagation()
-    if (!e.repeat || a === 'back' || a === 'forward') void action(a)
+    if (a) {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      if (!e.repeat || a === 'back' || a === 'forward') void action(a)
+      return
+    }
+    if ((player.active || selection) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (shadowControlHandlesKey(e)) return
+      if (blockedReplayCodes.has(e.code)) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        if (!e.shiftKey && !e.repeat) {
+          if (e.code === 'Space' || e.code === 'KeyK' || e.code === 'MediaPlayPause') void action('play')
+          else if (e.code === 'KeyM') void action('mute')
+        }
+      }
+    }
   },
   listener,
 )
+const blockReplayKey = (e: KeyboardEvent) => {
+  if (
+    !e.isTrusted ||
+    document.visibilityState === 'hidden' ||
+    !capture.channel ||
+    e.isComposing ||
+    isTyping(e) ||
+    e.ctrlKey ||
+    e.metaKey ||
+    e.altKey ||
+    !(player.active || selection)
+  )
+    return
+  if (shadowControlHandlesKey(e)) return
+  if (blockedReplayCodes.has(e.code)) {
+    e.preventDefault()
+    e.stopImmediatePropagation()
+  }
+}
+window.addEventListener('keyup', blockReplayKey, listener)
+window.addEventListener('keypress', blockReplayKey, listener)
 chrome.runtime.onMessage.addListener((m, _sender, respond) => {
   if (m.op === 'status') {
     respond(status())
@@ -1025,7 +1448,12 @@ chrome.runtime.onMessage.addListener((m, _sender, respond) => {
   }
 })
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes.settings)
+  if (area !== 'local') return
+  if ('dockPos' in changes) {
+    dockPos = validDockPos(changes.dockPos.newValue)
+    applyDockPos()
+  }
+  if (changes.settings)
     void prefs().then((p) => {
       const updateLoop = (loopBusy || !!nextLoop || player.looping) && capture.p.ffz !== p.ffz
       capture.configure(p)
@@ -1033,7 +1461,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
       scan()
     })
 })
-void prefs().then((p) => {
+void Promise.all([prefs(), chrome.storage.local.get('dockPos')]).then(([p, saved]) => {
+  dockPos = validDockPos(saved.dockPos)
   capture.configure(p)
   ready = true
   observer.observe(document, { childList: true, subtree: true })

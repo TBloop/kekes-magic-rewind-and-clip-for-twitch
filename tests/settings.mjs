@@ -172,6 +172,21 @@ try {
   console.log('Presets, independent custom time box, empty-close 2-min fallback, caution icons, RAM warning and Actual RAM passed')
 
   assert.equal(await channels.isVisible(), false)
+  const stepOptions = await page.locator('[data-key=step] option').allTextContents()
+  assert.deepEqual(stepOptions, [
+    '5 sec',
+    '10 sec',
+    '15 sec',
+    '30 sec',
+    '1 min',
+    '2 min',
+    '3 min',
+    '5 min',
+    '10 min',
+    '20 min',
+    '30 min',
+  ])
+  assert.equal(await page.locator('[data-key=step]').inputValue(), '5')
   await auto.selectOption('list')
   assert(await channels.isVisible())
   await channels.fill('example, stream2')

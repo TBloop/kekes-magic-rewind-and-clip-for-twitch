@@ -83,6 +83,12 @@ export const maxWindow = 7200
 export const rewindSeconds = (value: number) =>
   Number.isFinite(value) ? Math.round(bound(value, minWindow, maxWindow)) : defaults.window
 export const presets = [15, 30, 60, 120, 300, 600, 1800, 3600, 7200]
+export const seekSteps = [5, 10, 15, 30, 60, 120, 180, 300, 600, 1200, 1800] as const
+export const stepLabel = (s: number) => (s < 60 ? s + ' sec' : s / 60 + ' min')
+export const seekStep = (value: number) => {
+  if (!Number.isFinite(value) || value <= 0) return defaults.step
+  return seekSteps.reduce((best, n) => (Math.abs(n - value) < Math.abs(best - value) ? n : best), defaults.step)
+}
 export const duration = (s: number) =>
   s < 60
     ? s + ' sec'
@@ -110,6 +116,17 @@ export function hms(seconds: number) {
   if (h > 0) return `${pad(h)}h ${pad(m)}m ${pad(s)}s`
   if (m > 0) return `${pad(m)}m ${pad(s)}s`
   return `${pad(s)}s`
+}
+export function bufferSpanLabel(seconds: number) {
+  const total = Math.max(1, Math.round(seconds))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  const parts: string[] = []
+  if (h) parts.push(h + 'h')
+  if (m) parts.push(m + 'm')
+  if (s || !parts.length) parts.push(s + 's')
+  return parts.join(' ')
 }
 export const bound = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x))
 const clean = (name: string) => {
@@ -167,6 +184,7 @@ export async function prefs(): Promise<Prefs> {
   }
   for (const action of actions) current.keys[action] = settings?.keys?.[action] ?? defaults.keys[action]
   current.window = rewindSeconds(current.window)
+  current.step = seekStep(Number(current.step))
   current.customWindow =
     typeof settings?.customWindow === 'boolean' ? settings.customWindow : !presets.includes(current.window)
   current.windowUnit = [1, 60, 3600].includes(Number(settings?.windowUnit))

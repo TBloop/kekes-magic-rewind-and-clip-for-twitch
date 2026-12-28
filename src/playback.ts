@@ -43,6 +43,7 @@ export class Playback {
   private generation = 0
   private original?: HTMLVideoElement
   private originalMuted = false
+  private muteGuard?: AbortController
   private previousVolume = 0.5
   private speed = 1
   private timer = 0
@@ -58,6 +59,9 @@ export class Playback {
   }
   get video() {
     return this.current?.video
+  }
+  get active() {
+    return !!(this.current || this.pending)
   }
   get position() {
     const c = this.current
@@ -96,15 +100,42 @@ export class Playback {
     if (this.original) this.originalMuted = volume === 0
   }
   syncAudio() {
-    if (!this.current || !this.capture.video || this.original === this.capture.video) return
+    if (!this.active || !this.capture.video) return
+    if (this.original === this.capture.video) {
+      if (!this.original.muted) this.original.muted = true
+      return
+    }
     this.restore()
     this.original = this.capture.video
     this.originalMuted = this.original.muted
     this.original.muted = true
+    const guard = (this.muteGuard = new AbortController())
+    const lock = () => {
+      if (this.active && this.original && !this.original.muted) this.original.muted = true
+    }
+    this.original.addEventListener('volumechange', lock, { signal: guard.signal })
+    this.original.addEventListener('play', lock, { signal: guard.signal })
+    this.original.addEventListener('playing', lock, { signal: guard.signal })
   }
   private restore() {
+    this.muteGuard?.abort()
+    this.muteGuard = undefined
     if (this.original) this.original.muted = this.originalMuted
     this.original = undefined
+  }
+  private isolateVideo(video: HTMLVideoElement, c: Session, signal: AbortSignal) {
+    const stop = (e: Event) => e.stopPropagation()
+    for (const type of ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'auxclick'])
+      video.addEventListener(type, stop, { signal })
+    video.addEventListener(
+      'click',
+      (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        this.setPlaying(c, c.paused)
+      },
+      { signal },
+    )
   }
   private audioCtx?: AudioContext
   private audioNode?: MediaElementAudioSourceNode
@@ -237,7 +268,7 @@ export class Playback {
     video.preload = 'auto'
     const active = this.video ?? this.capture.video
     video.volume = active?.volume ?? 0.6
-    video.muted = active?.muted ?? false
+    video.muted = this.video ? this.video.muted : this.original ? this.originalMuted : (this.capture.video?.muted ?? false)
     this.dock.before(video)
     const signal = c.stop.signal
     try {
@@ -263,7 +294,7 @@ export class Playback {
       video.addEventListener('error', () => this.fail(c, Error('Could not play the clip preview.')), {
         signal,
       })
-      video.addEventListener('click', () => this.setPlaying(c, c.paused), { signal })
+      this.isolateVideo(video, c, signal)
       this.setPlaying(c, !c.paused)
     } catch (e) {
       if (seq !== this.generation) return
@@ -332,7 +363,7 @@ export class Playback {
     video.playsInline = true
     video.preload = 'auto'
     video.volume = current?.video.volume ?? this.capture.video?.volume ?? 0.6
-    video.muted = current?.video.muted ?? this.capture.video?.muted ?? false
+    video.muted = current ? current.video.muted : this.original ? this.originalMuted : (this.capture.video?.muted ?? false)
     video.playbackRate = this.speed
     this.dock.before(video)
     const signal = c.stop.signal
@@ -364,7 +395,7 @@ export class Playback {
       video.addEventListener('error', () => this.fail(c, Error('Could not decode this replay.')), { signal })
       video.addEventListener('timeupdate', () => this.pump(c), { signal })
       video.addEventListener('waiting', () => this.pump(c, true), { signal })
-      video.addEventListener('click', () => this.setPlaying(c, c.paused), { signal })
+      this.isolateVideo(video, c, signal)
       clearInterval(this.timer)
       this.timer = window.setInterval(() => this.pump(c), 75)
       this.setPlaying(c, !paused)

@@ -8,7 +8,7 @@ import {
   largeWindowSeconds,
   ramSharePercent,
 } from '../src/memory.ts'
-import { defaults, rewindSeconds } from '../src/shared.ts'
+import { bufferSpanLabel, defaults, rewindSeconds, seekStep, seekSteps, stepLabel } from '../src/shared.ts'
 
 test('RAM warning threshold triggers at 1+ hour only when exceeding 10% of system RAM or RAM is unknown', () => {
   assert.equal(largeWindowSeconds, 3600)
@@ -52,4 +52,23 @@ test('default keybindings and rewind window bounds', () => {
   assert.equal(rewindSeconds(Infinity), 120)
   assert.equal(rewindSeconds(100000), 7200)
   assert.equal(rewindSeconds(0), 5)
+  assert.deepEqual([...seekSteps], [5, 10, 15, 30, 60, 120, 180, 300, 600, 1200, 1800])
+  assert.deepEqual(
+    seekSteps.map(stepLabel),
+    ['5 sec', '10 sec', '15 sec', '30 sec', '1 min', '2 min', '3 min', '5 min', '10 min', '20 min', '30 min'],
+  )
+  assert.equal(seekStep(5), 5)
+  assert.equal(seekStep(1800), 1800)
+  assert.equal(seekStep(2), 5)
+  assert.equal(seekStep(20), 15)
+  assert.equal(seekStep(NaN), 5)
+  assert.equal(bufferSpanLabel(0.4), '1s')
+  assert.equal(bufferSpanLabel(5), '5s')
+  assert.equal(bufferSpanLabel(45), '45s')
+  assert.equal(bufferSpanLabel(60), '1m')
+  assert.equal(bufferSpanLabel(90), '1m 30s')
+  assert.equal(bufferSpanLabel(120), '2m')
+  assert.equal(bufferSpanLabel(3600), '1h')
+  assert.equal(bufferSpanLabel(3665), '1h 1m 5s')
+  assert.equal(bufferSpanLabel(7200), '2h')
 })

@@ -362,13 +362,45 @@ try {
   })()`)
   assert.equal(afterSlateKey, false, 'Shift+J/L must be ignored while focused in contenteditable chat')
 
-  // Rewind with Shift+J, then step forward with Shift+L back to live
+  // Rewind with Shift+J, verify bare j/l are blocked & live video stays muted while rewound, then step forward back to live
+  await evalPage(`(() => {
+    window.__ffLeaked = []
+    window.addEventListener('keydown', (e) => window.__ffLeaked.push(e.key))
+    return true
+  })()`)
   await pressShift('j')
   await sleep(1000)
   assert.equal(
     await evalPage(`(() => document.querySelector('video').muted)()`),
     true,
     'Shift+J should enter replay outside chat',
+  )
+  await evalPage(`(() => { window.__ffLeaked = []; document.querySelector('video').muted = false; return true })()`)
+  assert.equal(
+    await evalPage(`(() => document.querySelector('video').muted)()`),
+    true,
+    'Mute guard should immediately re-mute underlying video while rewound',
+  )
+  await send('input.performActions', {
+    context: tab,
+    actions: [
+      {
+        type: 'key',
+        id: 'kbd',
+        actions: [
+          { type: 'keyDown', value: 'j' },
+          { type: 'keyUp', value: 'j' },
+          { type: 'keyDown', value: 'l' },
+          { type: 'keyUp', value: 'l' },
+        ],
+      },
+    ],
+  })
+  await sleep(150)
+  assert.deepEqual(
+    await evalPage(`(() => window.__ffLeaked)()`),
+    [],
+    'Bare j/l should be blocked from reaching Twitch while rewound in Firefox',
   )
   await pressShift('l')
   await sleep(800)
@@ -377,7 +409,29 @@ try {
     false,
     'Shift+L should step forward back to live',
   )
-  console.log('Firefox Shift+J/L and chat-input protection passed')
+  await evalPage(`(() => { window.__ffLeaked = []; return true })()`)
+  await send('input.performActions', {
+    context: tab,
+    actions: [
+      {
+        type: 'key',
+        id: 'kbd',
+        actions: [
+          { type: 'keyDown', value: 'j' },
+          { type: 'keyUp', value: 'j' },
+          { type: 'keyDown', value: 'l' },
+          { type: 'keyUp', value: 'l' },
+        ],
+      },
+    ],
+  })
+  await sleep(150)
+  assert.deepEqual(
+    await evalPage(`(() => window.__ffLeaked)()`),
+    ['j', 'l'],
+    'Bare j/l should reach page again after returning to live in Firefox',
+  )
+  console.log('Firefox Shift+J/L, replay key takeover, and chat-input protection passed')
 
   // Verify the worker is still alive and check console had zero errors!
   const { realms: afterRealms } = await send('script.getRealms', {})

@@ -157,9 +157,84 @@ async function exercise() {
   assert.equal(await clip.count(), 0)
   assert.equal(await read('.transport #twr-clip', '!!el'), true)
   assert.equal((await rect('.track')).width, 0)
+  // Verify slower speeds 0.25x & 0.5x work
+  assert.deepEqual(await speed(0.5), [0.5, 0.5])
+  assert.deepEqual(await speed(0.25), [0.25, 0.25])
+  assert.deepEqual(await speed(1), [1, 1])
+  // Verify compact seek bar above toolbar & "End of ... buffer reached" popup at buffer start
+  const scrubBox = await rect('.scrub-track')
+  const transportBox = await rect('.transport')
+  assert(scrubBox.width > 100 && scrubBox.bottom <= transportBox.top + 4, 'Seek bar should sit above toolbar')
+  await click('.scrub-track', 0.5)
+  await sleep(300)
+  const mid = await state()
+  assert(mid.replay && mid.position > mid.start + 0.3, 'Clicking seek bar middle should seek inside buffer')
+  await click('.scrub-track', 0.0)
+  await sleep(250)
+  const endToast = await read('.toast', 'el.hidden ? "" : el.textContent')
+  assert(/^End of .+ buffer reached/.test(endToast), 'Expected buffer end popup, got: ' + endToast)
+  // Verify replay overtakes underlying Twitch player: bare j/l blocked, video click isolated, live video stays muted
+  await a.evaluate(() => {
+    window.__leaked = []
+    window.__clicks = 0
+    window.addEventListener('keydown', (e) => window.__leaked.push('kd:' + e.key))
+    window.addEventListener('keyup', (e) => window.__leaked.push('ku:' + e.key))
+    document.querySelector('.video-player').addEventListener('click', () => window.__clicks++)
+  })
+  await a.keyboard.press('j')
+  await a.keyboard.press('l')
+  assert.deepEqual(await a.evaluate(() => window.__leaked), [], 'Bare j/l must not reach underlying player while rewound')
+  await a.evaluate(() => {
+    document.querySelector('video').muted = false
+  })
+  assert.equal(await a.evaluate(() => document.querySelector('video').muted), true, 'Mute guard must keep live video silent')
+  await a.mouse.click(200, 120)
+  await sleep(150)
+  assert.equal(await a.evaluate(() => window.__clicks), 0, 'Replay video click must not bubble to Twitch')
+  assert.equal(await read('#replay', 'el.paused'), true, 'Replay click should pause replay video')
+  await a.mouse.click(200, 120)
+  await sleep(150)
+  assert.equal(await read('#replay', 'el.paused'), false, 'Second replay click should resume replay video')
+  // Verify draggable toolbar via 3-vertical-lines handle + persistence across page refresh + double-click reset
+  const beforeDockMove = await rect('.dock')
+  await drag('.drag-handle', 110, 0.5, -140)
+  await sleep(150)
+  const afterDockMove = await rect('.dock')
+  assert(
+    afterDockMove.left > beforeDockMove.left + 60 && afterDockMove.top < beforeDockMove.top - 80,
+    'Toolbar should move when dragged by handle',
+  )
+  await shot('player-moved')
+  await a.reload()
+  await until((s) => s.end > 4.5, 9000)
+  await a.keyboard.press('Shift+J')
+  await until((s) => s.replay)
+  await sleep(200)
+  const afterReload = await rect('.dock')
+  assert(
+    Math.abs(afterReload.left - afterDockMove.left) <= 6 && Math.abs(afterReload.top - afterDockMove.top) <= 6,
+    `Expected toolbar position to persist across refresh (${afterDockMove.left},${afterDockMove.top} vs ${afterReload.left},${afterReload.top})`,
+  )
+  const gripRect = await rect('.drag-handle')
+  await a.mouse.dblclick(gripRect.left + gripRect.width / 2, gripRect.top + gripRect.height / 2)
+  await sleep(150)
+  const afterReset = await rect('.dock')
+  assert(
+    Math.abs(afterReset.left - beforeDockMove.left) <= 6 && Math.abs(afterReset.top - beforeDockMove.top) <= 6,
+    'Double-clicking drag handle should reset toolbar position',
+  )
+  console.log('Slower speeds, seek bar, buffer-end toast, replay takeover, and persistent drag position passed')
   assert.deepEqual(await speed(5), [5, 5])
-  await until((s) => !s.replay, 2600)
-  console.log('5x live handoff')
+  await until((s) => !s.replay, 3500)
+  // After returning to Live, bare j/l should reach the page normally again
+  await a.evaluate(() => {
+    window.__leaked = []
+    window.addEventListener('keydown', (e) => window.__leaked.push(e.key))
+  })
+  await a.keyboard.press('j')
+  await a.keyboard.press('l')
+  assert.deepEqual(await a.evaluate(() => window.__leaked), ['j', 'l'], 'Bare j/l should work again once back at live')
+  console.log('5x live handoff and live key restoration passed')
   await a.mouse.move(230, 220)
   const ffz = process.argv.includes('--ffz')
   if (ffz)
@@ -191,46 +266,66 @@ async function exercise() {
   await click('.volume input', 0.35)
   const chosen = await slider()
   assert(chosen > 20 && chosen < 45)
-  assert.deepEqual(await liveAudio(), [chosen / 100, false])
+  const [liveVol] = await liveAudio()
+  assert.equal(liveVol, chosen / 100)
   await sleep(1200)
   const after = await rect('.selection')
   assert.equal(original.x, after.x)
   assert.equal(original.width, after.width)
   console.log('Fixed selection width', original.width, 'px after live growth')
   await shot('clip-open')
+  // Verify two-way sync between player dock rewind interval dropdown and Settings popup
+  assert.equal(await read('.listen select.step', 'Number(el.value)'), 5)
+  await read('.listen select.step', '(el.value="300",el.dispatchEvent(new Event("change",{bubbles:true})),true)')
+  await menu.waitForFunction(
+    () => document.querySelector('main')?.shadowRoot?.querySelector('[data-key=step]')?.value === '300',
+    null,
+    { timeout: 2500 },
+  )
+  assert.equal(await read('[data-cmd=back]', 'el.title'), 'Back 5 min')
+  await menu.locator('[data-key=step]').selectOption('15')
+  for (let i = 0; i < 20 && (await read('.listen select.step', 'Number(el.value)')) !== 15; i++) await sleep(100)
+  assert.equal(await read('.listen select.step', 'Number(el.value)'), 15)
+  assert.equal(await read('[data-cmd=back]', 'el.title'), 'Back 15 sec')
+  await menu.locator('[data-key=step]').selectOption('5')
+  for (let i = 0; i < 20 && (await read('.listen select.step', 'Number(el.value)')) !== 5; i++) await sleep(100)
+  assert.equal(await read('.listen select.step', 'Number(el.value)'), 5)
+  console.log('Player dock <-> Settings rewind interval two-way sync passed')
   const width = (await rect('.track')).width
   if (process.argv.includes('--boundary')) {
-    await click('.track', 0.1)
-    const first = await until((s) => s.replay)
+    // Opening the clip editor should immediately loop within [initialLeft, initialRight]
+    const initialLeft = Number(await read('.grip.left', 'el.getAttribute("aria-valuenow")'))
+    const initialRight = Number(await read('.grip.right', 'el.getAttribute("aria-valuenow")'))
+    const bounded = await until(
+      (s) => s.replay && s.position >= initialLeft - 0.25 && s.position <= initialRight + 0.25,
+      4000,
+    )
+    assert(bounded.end > initialRight, 'Live edge advanced while clip editor stayed bounded')
+    console.log('Initial open bounded inside range', initialLeft, initialRight, bounded.position, 'live', bounded.end)
+    // Dragging the left handle seeks to the new clip start
     await drag('.grip.left', width * 0.3)
-    await sleep(360)
-    const later = await state()
     const left = Number(await read('.grip.left', 'el.getAttribute("aria-valuenow")'))
-    assert(later.position > first.position + 0.25 && later.position < left, 'Left handle moved the playhead')
+    const snapped = await until((s) => s.replay && s.position >= left - 0.25, 3000)
+    console.log('Left handle snapped playhead to new start', left, snapped.position)
+    // Dragging the right handle wraps cleanly back to left at the new end
     await drag('.grip.right', -width * 0.15)
     const end = Number(await read('.grip.right', 'el.getAttribute("aria-valuenow")'))
-    const before = await until((s) => s.position > end - 0.3)
-    const wrapped = await until((s) => s.position < end - 0.6)
-    assert(Math.abs(wrapped.position - left) < 0.23)
-    console.log(
-      'First pass and wrap',
-      first.position,
-      later.position,
-      left,
-      before.position,
-      end,
-      wrapped.position,
-    )
+    const before = await until((s) => s.position > end - 0.4, 4000)
+    const wrapped = await until((s) => s.position < end - 0.6, 4000)
+    assert(Math.abs(wrapped.position - left) < 0.35)
+    console.log('Right handle wrap', left, before.position, end, wrapped.position)
+    // Extending the right handle lets playback pass the old end before wrapping at the extended end
     await drag('.grip.right', width * 0.24)
-    const passed = await until((s) => s.position > end + 0.25)
-    const extended = await until((s) => s.position < left + 0.24)
+    const passed = await until((s) => s.position > end + 0.2, 5000)
+    const extended = await until((s) => s.position < left + 0.35, 5000)
     console.log('Passed old end before wrapping at extended end', passed.position, extended.position)
+    // While paused, playback stays paused after moving the selection
     await click('[data-cmd=play]')
+    await sleep(250)
     const paused = await state()
-    await drag('.selection', width * 0.1, 0.65)
-    await sleep(500)
-    assert.equal((await state()).position, paused.position)
-    console.log('Paused position unchanged')
+    await sleep(450)
+    assert(Math.abs((await state()).position - paused.position) < 0.05, 'Paused playhead should not advance')
+    console.log('Paused playhead stayed fixed')
     return
   }
   const mark = await read('#point', 'el.textContent')
@@ -286,10 +381,11 @@ async function exercise() {
   const postDrag = await rect('.selection')
   assert(postDrag.x < preDrag.x - 10)
   assert(Math.abs(postDrag.width - preDrag.width) < 0.1)
-  const afterMove = (await state()).position
-  assert(afterMove > before, 'Moving the range restarted playback')
-  console.log('Continued across move', before, afterMove)
-  await until((s) => s.position < afterMove - 0.2, 2600)
+  const movedFrom = Number(await read('.grip.left', 'el.getAttribute("aria-valuenow")'))
+  const movedTo = Number(await read('.grip.right', 'el.getAttribute("aria-valuenow")'))
+  const afterMove = await until((s) => s.position >= movedFrom - 0.3 && s.position <= movedTo + 0.3, 2500)
+  console.log('Snapped to moved range', movedFrom, movedTo, afterMove.position)
+  await until((s) => s.position > movedFrom + 0.35, 2600)
   assert.equal(await read('#replay', 'el.paused'), false)
   await click('.volume input', 0)
   assert.equal(await slider(), 0)

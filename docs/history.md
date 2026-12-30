@@ -96,3 +96,10 @@ The first tracked source is 0.6.4. Earlier product decisions come from the owner
 **Verification.** TypeScript, 49 unit and build tests, staged Chromium and Firefox builds, and the export, Firefox, FFZ editor, settings, memory and upgrade scripts passed. The upgrade test used a disposable copy of the 0.6.17 directory. Browser tests used synthetic media. They did not cover multi-hour live viewing, real ad breaks, every decoder or every external player.
 
 **Status.** Packaged locally for Chromium and Firefox. The regular unpacked browser directory remained at 0.6.17 to avoid discarding a live rewind buffer. No store or remote Git update.
+
+## 0.6.20 · Activate the tested unpacked build
+
+- **Reason.** Source commit `1ce9286` and the staging directory contained 0.6.20 while the active Chromium `dist/` directory still held 0.6.17. Reload reads files from the configured unpacked directory. It does not run the build or read a release ZIP.
+- **Change.** Backed up the old generated files locally, copied the tested Chromium package to the existing directory and moved obsolete check pages and the old shared bundle out of the active folder. Kept the same extension ID and permissions. Reloaded the existing unpacked extension in the requested browser profile.
+- **Verification.** Confirmed all 23 files match the staged package and ZIP. The browser showed Reloaded, 0.6.20 and enabled. No live pages were refreshed. Previously open Twitch pages may still need a refresh to load the current content scripts.
+- **Status.** Local Chromium update only. Firefox and stores were unchanged. For future installation requests, check the source, unpacked manifest and browser version separately before reporting success.

@@ -57,6 +57,8 @@ The archive preserves historical claims. The original handoff described **uncomm
 
 ## Verification and open risks
 
+For [store releases](.github/workflows/release.yml), use the per-store switches. Check the commit and the individual [publisher](scripts/publish.mjs) results before retrying. A queued run uses its original commit. An Edge publish request can fail asynchronously after the initial HTTP 202. When a result is uncertain, check the store dashboard before resubmitting. Never assume all three failed because one store failed. Run `node --test tests/release.test.mjs` to exercise the publisher without sending store requests.
+
 Use Node, pnpm, FFmpeg and FFprobe. Install dependencies with `pnpm install --frozen-lockfile` if needed. From the repository root, run the relevant checks in order. The unit suite rebuilds the staged Firefox package.
 
 ```sh

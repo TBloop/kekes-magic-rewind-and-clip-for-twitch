@@ -11,6 +11,11 @@ const firefoxZip = `${base}-firefox.zip`
 const sourceZip = `${base}-source.zip`
 const env = process.env
 
+function requireSettings(store, names) {
+  const missing = names.filter((key) => !env[key]?.trim())
+  if (missing.length) throw Error(`[${store}] Missing required settings: ${missing.join(', ')}`)
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const b64url = (data) =>
   Buffer.from(data).toString('base64').replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
@@ -32,12 +37,12 @@ async function publishChrome() {
   }
   const id = env.CHROME_EXTENSION_ID || 'fjlgbamlaobhpmhndoaalceadaeilcee'
   const { CHROME_PUBLISHER_ID, CHROME_CLIENT_ID, CHROME_CLIENT_SECRET, CHROME_REFRESH_TOKEN } = env
-  if (!CHROME_PUBLISHER_ID || !CHROME_CLIENT_ID || !CHROME_CLIENT_SECRET || !CHROME_REFRESH_TOKEN) {
-    console.log(
-      '[Chrome] Skipped (missing CHROME_PUBLISHER_ID / CHROME_CLIENT_ID / CHROME_CLIENT_SECRET / CHROME_REFRESH_TOKEN)',
-    )
-    return
-  }
+  requireSettings('Chrome', [
+    'CHROME_PUBLISHER_ID',
+    'CHROME_CLIENT_ID',
+    'CHROME_CLIENT_SECRET',
+    'CHROME_REFRESH_TOKEN',
+  ])
   console.log(`[Chrome] Uploading ${chromeZip} to publisher ${CHROME_PUBLISHER_ID} item ${id} (API v2)...`)
   if (dryRun) return
 
@@ -53,7 +58,7 @@ async function publishChrome() {
   })
   const tokenData = await tokenRes.json()
   if (!tokenRes.ok || !tokenData.access_token) {
-    throw Error(`Chrome OAuth failed (${tokenRes.status}): ${JSON.stringify(tokenData)}`)
+    throw Error(`Chrome OAuth failed (${tokenRes.status}): ${tokenData.error || 'no access token'}`)
   }
   const auth = { Authorization: `Bearer ${tokenData.access_token}` }
   const itemPath = `publishers/${encodeURIComponent(CHROME_PUBLISHER_ID)}/items/${encodeURIComponent(id)}`
@@ -99,7 +104,37 @@ async function publishChrome() {
   if (!pubRes.ok) {
     throw Error(`Chrome publish failed (${pubRes.status}): ${JSON.stringify(pubData)}`)
   }
-  console.log('[Chrome] Submitted for review:', pubData.state || JSON.stringify(pubData))
+  if (pubData.itemId && pubData.itemId !== id) throw Error('Chrome returned a different item ID')
+  if (!['PENDING_REVIEW', 'PUBLISHED', 'STAGED', 'PUBLISHED_TO_TESTERS'].includes(pubData.state)) {
+    throw Error(`Chrome submission not confirmed: ${pubData.state || 'missing state'}`)
+  }
+  console.log('[Chrome] Submission state:', pubData.state)
+}
+
+// Both Edge POSTs start asynchronous operations. HTTP 202 alone cannot confirm either one.
+async function waitForEdge(response, endpoint, auth, step) {
+  if (!response.ok) throw Error(`Edge ${step} failed (${response.status}): ${await response.text()}`)
+  const loc = response.headers.get('location')
+  if (!loc) throw Error(`Edge ${step} returned no operation location`)
+  const root = new URL(endpoint + '/operations/')
+  const url = new URL(loc, root)
+  if (
+    url.origin !== root.origin ||
+    !url.pathname.startsWith(root.pathname) ||
+    url.pathname === root.pathname
+  ) {
+    throw Error('Unexpected Edge operation URL')
+  }
+  for (let i = 0; i < 40; i++) {
+    await sleep(3000)
+    const res = await fetch(url.href, { headers: auth, redirect: 'error' })
+    if (!res.ok)
+      throw Error(`Edge ${step} check failed (${res.status}). Check Partner Center before retrying.`)
+    const result = await res.json()
+    if (result.status === 'Succeeded') return
+    if (result.status === 'Failed') throw Error(`Edge ${step} failed: ${JSON.stringify(result)}`)
+  }
+  throw Error(`Edge ${step} still unconfirmed. Check Partner Center before retrying.`)
 }
 
 async function publishEdge() {
@@ -108,10 +143,7 @@ async function publishEdge() {
     return
   }
   const { EDGE_PRODUCT_ID, EDGE_CLIENT_ID, EDGE_API_KEY } = env
-  if (!EDGE_PRODUCT_ID || !EDGE_CLIENT_ID || !EDGE_API_KEY) {
-    console.log('[Edge] Skipped (missing EDGE_PRODUCT_ID / EDGE_CLIENT_ID / EDGE_API_KEY)')
-    return
-  }
+  requireSettings('Edge', ['EDGE_PRODUCT_ID', 'EDGE_CLIENT_ID', 'EDGE_API_KEY'])
   console.log(`[Edge] Uploading ${chromeZip} to product ${EDGE_PRODUCT_ID}...`)
   if (dryRun) return
 
@@ -123,32 +155,7 @@ async function publishEdge() {
     headers: { ...auth, 'Content-Type': 'application/zip' },
     body: await readFile(chromeZip),
   })
-  if (!uploadRes.ok && uploadRes.status !== 202) {
-    throw Error(`Edge upload failed (${uploadRes.status}): ${await uploadRes.text()}`)
-  }
-  const loc = uploadRes.headers.get('location')
-  if (!loc) throw Error('Edge upload returned no operation location')
-  {
-    const opUrl = loc.startsWith('http')
-      ? loc
-      : loc.startsWith('/')
-        ? `https://api.addons.microsoftedge.microsoft.com${loc}`
-        : `${baseUrl}/draft/package/operations/${loc}`
-    let succeeded = false
-    for (let i = 0; i < 40; i++) {
-      await sleep(3000)
-      if (new URL(opUrl).origin !== new URL(baseUrl).origin) throw Error('Unexpected Edge operation origin')
-      const statusRes = await fetch(opUrl, { headers: auth })
-      if (!statusRes.ok) throw Error('Edge validation request failed (' + statusRes.status + ')')
-      const status = await statusRes.json()
-      if (status.status === 'Succeeded') {
-        succeeded = true
-        break
-      }
-      if (status.status === 'Failed') throw Error(`Edge package failed: ${JSON.stringify(status)}`)
-    }
-    if (!succeeded) throw Error(`Edge package validation timed out (${opUrl})`)
-  }
+  await waitForEdge(uploadRes, baseUrl + '/draft/package', auth, 'upload')
 
   const pubRes = await fetch(baseUrl, {
     method: 'POST',
@@ -157,9 +164,7 @@ async function publishEdge() {
       notes: `Release v${version}. See https://github.com/TBloop/kekes-magic-rewind-and-clip-for-twitch/releases/tag/v${version}`,
     }),
   })
-  if (!pubRes.ok && pubRes.status !== 202) {
-    throw Error(`Edge publish failed (${pubRes.status}): ${await pubRes.text()}`)
-  }
+  await waitForEdge(pubRes, baseUrl, auth, 'publish')
   console.log('[Edge] Submitted for review!')
 }
 
@@ -170,10 +175,7 @@ async function publishFirefox() {
   }
   const { AMO_JWT_ISSUER, AMO_JWT_SECRET } = env
   const addonId = env.AMO_ADDON_ID || 'kekes-magic-rewind@tbloop.github.io'
-  if (!AMO_JWT_ISSUER || !AMO_JWT_SECRET) {
-    console.log('[Firefox] Skipped (missing AMO_JWT_ISSUER / AMO_JWT_SECRET)')
-    return
-  }
+  requireSettings('Firefox', ['AMO_JWT_ISSUER', 'AMO_JWT_SECRET'])
   console.log(`[Firefox] Uploading ${firefoxZip} + ${sourceZip} to ${addonId}...`)
   if (dryRun) return
 
@@ -230,15 +232,23 @@ async function publishFirefox() {
   if (!verRes.ok) {
     throw Error(`Firefox version create failed (${verRes.status}): ${JSON.stringify(verData)}`)
   }
-  console.log('[Firefox] Submitted version for review:', verData.version)
+  if (
+    verData.version !== version ||
+    verData.channel !== 'listed' ||
+    verData.is_disabled ||
+    verData.file?.status === 'disabled'
+  ) {
+    throw Error(`Firefox did not confirm listed version ${version}. Check AMO before retrying.`)
+  }
+  console.log('[Firefox] Submitted version:', verData.version, verData.file?.status || 'listed')
 }
 
 const results = await Promise.allSettled([publishChrome(), publishEdge(), publishFirefox()])
 let failed = false
-for (const r of results) {
+for (const [index, r] of results.entries()) {
   if (r.status === 'rejected') {
     failed = true
-    console.error(r.reason)
+    console.error(`[${['Chrome', 'Edge', 'Firefox'][index]}]`, r.reason)
   }
 }
 if (failed) process.exit(1)

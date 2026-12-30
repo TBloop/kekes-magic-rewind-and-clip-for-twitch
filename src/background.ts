@@ -1,22 +1,5 @@
 import { writeDownload, watchDownloads } from './download'
-import { defaults, filename, message, prefs, type Status } from './shared'
-
-chrome.runtime.onConnect.addListener((port) => {
-  if (port.name !== 'popup-window') return
-  let emptyCustom = false
-  port.onMessage.addListener((m) => {
-    if (typeof m?.emptyCustom === 'boolean') emptyCustom = m.emptyCustom
-  })
-  port.onDisconnect.addListener(() => {
-    void chrome.runtime.lastError
-    if (!emptyCustom) return
-    void prefs().then((current) => {
-      current.window = defaults.window
-      current.customWindow = false
-      return chrome.storage.local.set({ settings: current })
-    })
-  })
-})
+import { filename, message, prefs, type Status } from './shared'
 
 async function readMemory() {
   try {
@@ -96,11 +79,11 @@ async function handle(m: any, sender?: chrome.runtime.MessageSender): Promise<un
             contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
           })
         ).length > 0
-      if (!hasOffscreen) return { bytes: 0, tabs: 0 }
+      if (!hasOffscreen) return { bytes: 0, players: 0 }
       return (
         (await chrome.runtime.sendMessage({ to: 'offscreen', type: 'usage' }).catch(() => undefined)) ?? {
           bytes: 0,
-          tabs: 0,
+          players: 0,
         }
       )
     }

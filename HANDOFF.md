@@ -1,6 +1,6 @@
 # Start here · keke's Magic Rewind and Clip for Twitch
 
-**Current documented source** is 0.6.19, commit `1c1011f`. Check `git status --short --branch`, `git log -5 --oneline` and [the manifest](public/manifest.json) for newer work. A built ZIP, a loaded unpacked directory and a store release can all have different versions.
+**Current documented source** is 0.6.20. Check `git status --short --branch`, `git log -5 --oneline` and [the manifest](public/manifest.json) for newer work. A built ZIP, a loaded unpacked directory and a store release can all have different versions.
 
 Read the latest entry in the [change history](docs/history.md). Follow [the project instructions](AGENTS.md) when making changes. The owner wants the reasons for unusual behavior to survive changes of AI model.
 
@@ -23,7 +23,7 @@ The archive preserves historical claims. The original handoff described **uncomm
 - Keep a single in-player editor and a stable time scale as live footage arrives. A drag adjusts the range without restarting playback on every edit. Loop at the selected end. Return to live when a save starts. Restore the underlying player's audio and shortcuts as replay ends.
 - [Defaults](src/shared.ts) are automatic capture on all eligible streams, two minutes, 6000 Kbps for estimates and a five-second seek step. Hotkeys are remappable in-page Shift combinations. Respect chat and other typing fields. Early requests for 90 seconds, global shortcuts and forced highest quality were superseded.
 - Save clip uses Save As for the purple selection. Save All archives the available buffer to the browser's download location. The extension keeps no separate library. Avoid reviving folder permissions, an external helper, or a second copy of each file.
-- [Window settings](src/ui.ts) allow 5 seconds to 2 hours. Long-window warnings use estimated combined demand and total memory when available. Buffered bytes exclude decoder, browser and export overhead. A silent hard cap previously shortened requested windows. The editor can retain up to 120 extra seconds. An export snapshot keeps its own packet references during a save.
+- [Window settings](src/ui.ts) allow 5 seconds to 2 hours. Long-window warnings use estimated combined demand and total memory when available. Buffered bytes exclude decoder, browser and export overhead. A silent hard cap previously shortened requested windows. The number and unit are a single draft. Never apply a partial duration while switching units or reset to two minutes when closing an empty field. The editor can retain up to 120 extra seconds. An export snapshot keeps its own packet references during a save.
 
 ## How the media moves
 
@@ -47,6 +47,12 @@ The archive preserves historical claims. The original handoff described **uncomm
 | Build the final Blob in `_finalize()` before the writer releases its chunks. | The 16 MiB chunk writer avoids a giant contiguous allocation. Delaying Blob assembly can leave empty output. |
 | Show success only after the browser reports completion. | A Save As prompt may still be waiting after encoding finishes. The worker watchdog applies to stalled work. It must not time out the user choosing a location. |
 
+## 0.6.20 audit follow-up
+
+- [History](docs/history.md) tracks the eight original findings. In [audio processing](src/audio.ts), compare decoded intervals with the recorded packets and check the streamed encoder timeline before reporting success. Allow 120 ms for codec priming, packet rounding and cut boundaries. Never infer missing audio from volume. Legitimate silent samples and missing source intervals are distinct.
+- Use the packed duration and the highest picture with the source frame-rate range in output labels. The source interval can include gaps and a partial first group. Reports distinguish source time from output time. Buffered bytes count media by player, including multiple embeds on the same tab.
+- [The packaged export test](tests/export.mjs) exercises the actual save shortcut, mixed audio and video, filename, duplicate routing and cancellation while the browser is assigning an ID. Use a disposable profile. Never delete an already completed download to simulate cancellation.
+
 ## Verification and open risks
 
 Use Node, pnpm, FFmpeg and FFprobe. Install dependencies with `pnpm install --frozen-lockfile` if needed. From the repository root, run the relevant checks in order. The unit suite rebuilds the staged Firefox package.
@@ -63,4 +69,4 @@ node tests/editor.mjs --stage --ffz
 
 Use [settings](tests/settings.mjs), [memory](tests/memory.mjs), [upgrade](tests/upgrade.mjs) and [editor](tests/editor.mjs) tests for related changes. The editor also supports `--boundary`. [Browser paths](tests/addons.mjs) can be overridden. For exports, check decoded frame counts, timestamp order, audio through each transition and completed download count. A file that opens can still be missing audio.
 
-The 0.6.19 checks used generated media and isolated profiles. Missing HEVC decoding and FFZ settings were simulated. Live ad-blocker interactions, multi-hour physical downloads, peak RAM, real player/editor compatibility and store submission were outside that verification. Historical speed measurements depend on hardware and input. See [history](docs/history.md) for evidence and outstanding risks.
+The 0.6.19 and 0.6.20 checks used generated media and isolated profiles. Missing HEVC decoding and FFZ settings were simulated. Live ad-blocker interactions, multi-hour physical downloads, peak RAM, real player/editor compatibility and store submission were outside that verification. Historical speed measurements depend on hardware and input. See [history](docs/history.md) for evidence and outstanding risks.

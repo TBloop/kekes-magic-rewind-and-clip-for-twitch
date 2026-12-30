@@ -41,13 +41,17 @@ Leave both Fast Mode switches off for the widest playback support. After a quali
 - **Fast Mode for trimmed clips** is independent. It can preserve frames before a cut for decoding. Some players display those frames. Leave it off when precision matters. If the browser cannot decode a single HEVC source for conversion, the extension saves a source copy and warns that some players may show earlier frames.
 - **Recent save details** lists up to five completed, canceled or failed attempts in this session. Expand it after saving to see the conversion reason, track changes and timings. Finalizing includes time spent choosing a file location.
 
+For exports spanning different frame rates, the filename and save summary show the largest resolution and the range of frame rates. For example, `360p30-60` indicates a maximum picture height of 360 pixels with 30 and 60 fps sections.
+
 The browser handles one full video conversion at a time. Other tabs continue recording, and simple copy saves do not wait for the encoder. When FFZ processing fails, the extension can retry without compression. It stops the save if a required audio format change cannot be handled safely.
 
 ## Memory usage
 
-Settings estimates RAM per stream from your chosen bitrate. **Buffered media** counts the recorded media bytes across tabs. The browser also uses memory for playback, editing and exporting. The editor can hold up to two extra minutes of history beyond your rewind window. An older selection can expire while you edit.
+Custom time updates the estimate as you type. Press Enter in the number field or leave both the number and unit controls to apply a valid duration. Escape discards an edit. Leaving the field blank keeps the previous window.
 
-For windows of an hour or longer, Chromium warns if the estimated buffers across active tabs exceed 10% of physical RAM. Firefox warns for every selection of an hour or longer.
+Settings estimates RAM per player from your chosen bitrate. **Buffered media** counts compressed media across players, including multiple players in one tab. The browser also uses memory for playback, editing and exporting. The editor can hold up to two extra minutes of history beyond your rewind window. An older selection can expire while you edit.
+
+For windows of an hour or longer, Chromium warns if the estimated buffers across active players exceed 10% of physical RAM. Firefox warns for every selection of an hour or longer.
 
 ## Install
 

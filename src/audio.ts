@@ -20,13 +20,60 @@ import { message, type Compression } from './shared.ts'
 
 export type { AudioStreamMessage, StreamedAudioPacket }
 
+// Times are relative to the beginning of an audio slice. Preserve genuine
+// capture gaps, but reject a decoder or encoder silently omitting a section.
+export type AudioSpan = [start: number, end: number]
+
+export class AudioCoverage {
+  private index = 0
+  private end = 0
+  private missing = false
+
+  private readonly expected: AudioSpan[]
+
+  constructor(expected: AudioSpan[]) {
+    this.expected = expected
+  }
+
+  private gap(to: number) {
+    // Allow AAC/Opus priming, packet rounding and short boundary trims.
+    const tolerance = 0.12
+    if (to - this.end <= tolerance) return
+    while (this.index < this.expected.length && this.expected[this.index][1] <= this.end) this.index++
+    for (let i = this.index; i < this.expected.length; i++) {
+      const [start, end] = this.expected[i]
+      if (start >= to) break
+      if (Math.min(to, end) - Math.max(this.end, start) > tolerance) {
+        this.missing = true
+        break
+      }
+    }
+  }
+
+  add(start: number, duration: number) {
+    if (!Number.isFinite(start) || !Number.isFinite(duration) || duration < 0) {
+      this.missing = true
+      return
+    }
+    this.gap(start)
+    this.end = Math.max(this.end, start + duration)
+  }
+
+  verify() {
+    this.gap(Infinity)
+    if (this.missing) throw Error('Audio processing lost part of the recording.')
+  }
+}
+
 export type AudioTrackSlice = {
+  coverage?: AudioSpan[]
   track: InputAudioTrack | null
   offset: number
   duration: number
 }
 
 export type AudioBlobSlice = {
+  coverage: AudioSpan[]
   blob: Blob
   offset: number
   duration: number
@@ -138,7 +185,7 @@ function makeAudioSample(
 
 // Single shared single-pass PCM decoder/resampler/timeline-aligner used by FFZ
 // compression, mixed-config audio normalization, and live packet streaming.
-async function decodeAudioSlices(
+export async function decodeAudioSlices(
   slices: AudioTrackSlice[],
   rate: number,
   totalFrames: number,
@@ -179,6 +226,7 @@ async function decodeAudioSlices(
     const segEndFrame = Math.min(totalFrames, Math.round((slice.offset + slice.duration) * rate))
     if (segEndFrame <= segStartFrame) continue
 
+    const coverage = slice.coverage && new AudioCoverage(slice.coverage)
     let decoded = false
     const sink = new AudioSampleSink(slice.track)
     let expectedFrame: number | null = null
@@ -189,8 +237,6 @@ async function decodeAudioSlices(
         if (err) throw err
         const rawFrames = s.numberOfFrames
         if (rawFrames <= 0) continue
-        decoded = true
-        gotFrames = true
         if (rawFrames > scratchL.length) {
           scratchL = new Float32Array(rawFrames)
           scratchR = new Float32Array(rawFrames)
@@ -228,6 +274,9 @@ async function decodeAudioSlices(
         expectedFrame = framePos + f
         if (framePos + f <= segStartFrame || framePos >= segEndFrame) continue
 
+        coverage?.add(s.timestamp, rawFrames / s.sampleRate)
+        decoded = true
+        gotFrames = true
         let sOff = framePos < segStartFrame ? segStartFrame - framePos : 0
         const sEnd = Math.min(f, segEndFrame - framePos)
         let gPos = framePos + sOff
@@ -256,6 +305,7 @@ async function decodeAudioSlices(
       }
     }
     if (!decoded) throw Error('Audio segment failed to decode')
+    coverage?.verify()
   }
 
   if (!gotFrames) throw Error('Audio decoding failed')
@@ -488,7 +538,7 @@ async function openAudioSlices(blobSlices: AudioBlobSlice[], signal?: AbortSigna
       inputs.push(inp)
       const track = await inp.getPrimaryAudioTrack()
       if (track && !preferredRate && track.sampleRate) preferredRate = track.sampleRate
-      tracks.push({ track, offset: s.offset, duration: s.duration })
+      tracks.push({ track, offset: s.offset, duration: s.duration, coverage: s.coverage })
     }
     return { inputs, tracks, preferredRate }
   } catch (e) {
@@ -551,6 +601,8 @@ export async function prepareAudioStream(
         wake = resolve
       })
     }
+    // The processed PCM timeline includes intentional source gaps as silence.
+    const encoded = new AudioCoverage([[0, totalDuration]])
     let sentMeta = false
     let batch: StreamedAudioPacket[] = []
     let transfers: Transferable[] = []
@@ -583,6 +635,7 @@ export async function prepareAudioStream(
               throw Error('Audio metadata transfer failed')
             }
           }
+          encoded.add(packet.timestamp, packet.duration)
           const copy = packet.data.slice()
           batch.push({
             data: copy.buffer,
@@ -626,6 +679,7 @@ export async function prepareAudioStream(
       await output.finalize()
       flushBatch()
       if (!sentMeta) throw Error('Missing audio output')
+      encoded.verify()
       runSignal?.throwIfAborted()
       try {
         port.postMessage({ type: 'end', count: sent } satisfies AudioStreamMessage)

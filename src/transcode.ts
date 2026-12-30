@@ -239,21 +239,20 @@ export async function compatible(
         const audio = audioTracks[i]
         if (audio) {
           const codec = await audio.getCodec()
-          if (codec === firstAudioCodec) {
-            for await (const packet of new EncodedPacketSink(audio).packets()) {
-              signal?.throwIfAborted()
-              if (packet.timestamp >= seg.duration + 0.05) break
-              const ts = Math.max(0, packet.timestamp) + offset
-              if (ts <= lastTs) continue
-              while (!pace.done() && ts > pace.ts() + leadSec && !signal?.aborted) {
-                await pace.wait()
-              }
-              signal?.throwIfAborted()
-              lastTs = ts
-              const clone = packet.clone({ timestamp: ts })
-              await rawSound.add(clone, first ? { decoderConfig: firstAudioConfig } : undefined)
-              first = false
+          if (codec !== firstAudioCodec) throw Error('Changing audio formats require conversion.')
+          for await (const packet of new EncodedPacketSink(audio).packets()) {
+            signal?.throwIfAborted()
+            if (packet.timestamp >= seg.duration + 0.05) break
+            const ts = Math.max(0, packet.timestamp) + offset
+            if (ts <= lastTs) continue
+            while (!pace.done() && ts > pace.ts() + leadSec && !signal?.aborted) {
+              await pace.wait()
             }
+            signal?.throwIfAborted()
+            lastTs = ts
+            const clone = packet.clone({ timestamp: ts })
+            await rawSound.add(clone, first ? { decoderConfig: firstAudioConfig } : undefined)
+            first = false
           }
         }
         offset += seg.duration

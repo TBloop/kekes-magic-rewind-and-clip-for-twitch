@@ -157,6 +157,7 @@ test('replay fragments connect on a common keyframe boundary', async () => {
 })
 test('hms formatting and keyframe-aligned full buffer render have zero preroll', async () => {
   assert.equal(hms(0), '00s')
+  assert.equal(hms(5.999999999999999), '06s')
   assert.equal(hms(45.9), '45s')
   assert.equal(hms(90), '01m 30s')
   assert.equal(hms(3600), '01h 00m 00s')
@@ -524,6 +525,10 @@ test('frame gap before a quality change never crashes export and keeps A/V align
   for (let i = 1; i <= 3; i++) await push(ring, lowChunks[i], 3.25)
   const s = ring.stats()
   assert.equal(s.qualityChanges.length, 1)
+  const job = ring.prepareAudioExport(0, s.end, true, true, 'all', false)
+  assert(Math.abs(job.meta.sourceEnd - 6.25) < 0.001)
+  assert(Math.abs(job.meta.end - job.meta.start - 6) < 0.001)
+  assert.equal(job.meta.quality, '360p30')
   // Normal split must succeed without throwing "The selection crosses a quality change or expired video"
   const normalSegs = await ring.renderSegments(0, s.end, false, undefined, undefined, false)
   assert.equal(normalSegs.length, 2)

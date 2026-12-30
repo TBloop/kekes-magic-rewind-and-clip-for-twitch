@@ -1,7 +1,7 @@
 import { reports } from './export-control.ts'
 import { writeDownload, watchDownloads } from './download'
 import { previewExport, clearPreview, createWorkerBridge, runExportJob } from './export-job.ts'
-import { defaults, filename, message, prefs, type ExportRequest, type Status } from './shared.ts'
+import { filename, message, prefs, type ExportRequest, type Status } from './shared.ts'
 
 const streamBytes = new Map<chrome.runtime.Port, number>()
 
@@ -10,22 +10,6 @@ const streamBytes = new Map<chrome.runtime.Port, number>()
 // service worker + offscreen document split. Active rewind-buffer ports keep
 // the event page alive while streams are recording.
 chrome.runtime.onConnect.addListener((port) => {
-  if (port.name === 'popup-window') {
-    let emptyCustom = false
-    port.onMessage.addListener((m) => {
-      if (typeof m?.emptyCustom === 'boolean') emptyCustom = m.emptyCustom
-    })
-    port.onDisconnect.addListener(() => {
-      void chrome.runtime.lastError
-      if (!emptyCustom) return
-      void prefs().then((current) => {
-        current.window = defaults.window
-        current.customWindow = false
-        return chrome.storage.local.set({ settings: current })
-      })
-    })
-    return
-  }
   if (port.name !== 'rewind-buffer' || !port.sender?.tab) return
   const worker = new Worker(chrome.runtime.getURL('engine.js'), { type: 'module' })
   const bridge = createWorkerBridge(worker)
@@ -145,12 +129,12 @@ async function handle(m: any, sender?: chrome.runtime.MessageSender): Promise<un
       return undefined
     case 'usage': {
       let bytes = 0,
-        tabs = 0
+        players = 0
       for (const n of streamBytes.values()) {
         bytes += n
-        if (n > 0) tabs++
+        if (n > 0) players++
       }
-      return { bytes, tabs }
+      return { bytes, players }
     }
     case 'streams':
       return listStreams()

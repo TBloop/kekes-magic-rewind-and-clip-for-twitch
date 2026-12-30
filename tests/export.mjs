@@ -174,6 +174,14 @@ try {
     throw Error('timeout ' + fn)
   }
 
+  const worker = ctx.serviceWorkers().find((w) => w.url().includes(id))
+  await worker.evaluate(() => {
+    const download = chrome.downloads.download.bind(chrome.downloads)
+    chrome.downloads.download = (options) => {
+      self.lastName = options.filename
+      return download(options)
+    }
+  })
   for (const fast of [false, true]) {
     if (fast) {
       await menu.locator('[data-key=fastMode]').check()
@@ -201,6 +209,8 @@ try {
       await wait(async () => await read('.toast', '!el.hidden&&el.textContent.length>0'))
       const label = await read('.toast', 'el.textContent')
       assert.match(label, fast ? /Video copied/ : /Converted video/)
+      assert.match(label, /360p30-60/)
+      assert.match(await worker.evaluate(() => self.lastName), /_360p30-60\.mp4$/)
       const downloads = await exportsForTest(menu)
       assert.equal(downloads.length, n + 1)
       verify(downloads.at(-1).filename)
@@ -208,6 +218,8 @@ try {
         async () => (await chrome.runtime.sendMessage({ to: 'background', op: 'reports' })).value[0],
       )
       assert.equal(report.outcome, 'Saved')
+      assert(Math.abs(report.outputSeconds - 22.8) < 0.15)
+      assert.equal(report.attempts, 1)
       assert.equal(report.route, fast ? 'H.264 source switch' : 'H.264 conversion')
       assert.equal(report.videoChanges, 2)
       assert.equal(report.audioChanges, 2)
@@ -233,7 +245,7 @@ try {
   await wait(
     async () =>
       (await menu.evaluate(
-        async () => (await chrome.runtime.sendMessage({ to: 'background', op: 'usage' })).value.tabs,
+        async () => (await chrome.runtime.sendMessage({ to: 'background', op: 'usage' })).value.players,
       )) === 2,
   )
   await wait(async () => (await s())?.end > 5)
@@ -252,6 +264,52 @@ try {
   const after = await exportsForTest(menu)
   assert.equal(after.length, before + 1, 'A single action must never save both embeds')
   console.log('Two embedded players produced one download')
+  await pair.close()
+
+  // Pause just before the browser assigns an ID, then let the real request
+  // resolve after the viewer confirms cancellation.
+  const page = await ctx.newPage()
+  await page.goto('https://www.twitch.tv/delayed')
+  await page.bringToFront()
+  const { click, read } = await controls(ctx, page)
+  await page.evaluate(() => window.feed([['high', 6]]))
+  await wait(async () => (await s())?.end > 5)
+  await worker.evaluate(() => {
+    const download = chrome.downloads.download.bind(chrome.downloads)
+    chrome.downloads.download = async (options) => {
+      await new Promise((resolve) => {
+        self.resumeDownload = resolve
+      })
+      return download(options)
+    }
+  })
+  await page.keyboard.press('Shift+S')
+  await wait(() => worker.evaluate(() => !!self.resumeDownload))
+  assert.match(await read('.save-label', 'el.textContent'), /Finalizing/)
+  const busy = await menu.evaluate(async () => {
+    const [{ id, status }] = (await chrome.runtime.sendMessage({ to: 'background', op: 'streams' })).value
+    return chrome.tabs.sendMessage(id, { op: 'action', command: 'saveAll', target: status.target })
+  })
+  assert.match(busy.message, /already in progress/)
+  await click('[data-cmd=cancelSave]')
+  await click('[data-cmd=confirmCancelSave]')
+  await sleep(200)
+  await worker.evaluate(() => self.resumeDownload())
+  await wait(() =>
+    menu.evaluate(
+      async () =>
+        (await chrome.runtime.sendMessage({ to: 'background', op: 'reports' })).value[0]?.outcome ===
+        'Canceled',
+    ),
+  )
+  const remaining = await menu.evaluate(async () => ({
+    downloads: (await chrome.downloads.search({})).filter((d) => d.byExtensionId === chrome.runtime.id),
+    refs: (await chrome.storage.session.getKeys()).filter((k) => k.startsWith('export-')),
+  }))
+  assert.deepEqual(remaining.refs, [])
+  assert.equal(remaining.downloads.filter((d) => d.state === 'complete').length, after.length)
+  assert(remaining.downloads.every((d) => d.state === 'complete' || d.state === 'interrupted'))
+  console.log('Delayed cancellation left no new completed file or retained reference')
 } finally {
   await ctx.close()
 }

@@ -10,7 +10,6 @@ import {
   actions,
   bound,
   channelAt,
-  defaults,
   duration,
   enabled,
   extensionName,
@@ -401,28 +400,8 @@ export async function settings(root: HTMLElement) {
   const ramModalBody = root.querySelector<HTMLElement>('#ram-modal-body')!
   const ramOk = root.querySelector<HTMLButtonElement>('#ram-ok')!
   const ramCancel = root.querySelector<HTMLButtonElement>('#ram-cancel')!
-  let committedUnit = String(p.windowUnit)
   let confirming = false
-  let emptyCustom = false
-  let popupPort: chrome.runtime.Port | undefined
-  try {
-    popupPort = chrome.runtime.connect({ name: 'popup-window' })
-    popupPort.onDisconnect.addListener(() => {
-      void chrome.runtime.lastError
-      popupPort = undefined
-    })
-  } catch {
-    /* Non-extension context */
-  }
-  const markEmptyCustom = (empty: boolean) => {
-    if (emptyCustom === empty) return
-    emptyCustom = empty
-    try {
-      popupPort?.postMessage({ emptyCustom })
-    } catch {
-      /* Port already closed */
-    }
-  }
+  let editingTime = false
   const unitSeconds = () => Number(unitSelect.value) || 1
   const syncUnitBounds = () => {
     const u = unitSeconds()
@@ -448,10 +427,11 @@ export async function settings(root: HTMLElement) {
   }
   const updateActualRam = async () => {
     try {
-      const info = (await request('usage')) as { bytes: number; tabs: number } | undefined
+      const info = (await request('usage')) as { bytes: number; players: number } | undefined
       const bytes = info?.bytes ?? 0
-      const tabs = info?.tabs ?? 0
-      actualRam.textContent = bytes > 0 ? `${size(bytes)} (${tabs} ${tabs === 1 ? 'tab' : 'tabs'})` : '0 MB'
+      const players = info?.players ?? 0
+      actualRam.textContent =
+        bytes > 0 ? `${size(bytes)} (${players} ${players === 1 ? 'player' : 'players'})` : '0 MB'
     } catch {
       actualRam.textContent = '0 MB'
     }
@@ -462,18 +442,22 @@ export async function settings(root: HTMLElement) {
     if (!__FIREFOX__) {
       info = (await request('memory').catch(() => undefined)) as Reading | undefined
     }
-    const usage = (await request('usage').catch(() => undefined)) as { tabs: number } | undefined
-    const count = Math.max(1, usage?.tabs ?? 1)
+    const usage = (await request('usage').catch(() => undefined)) as { players: number } | undefined
+    const count = Math.max(1, usage?.players ?? 1)
     if (!exceedsRamThreshold(next, p.kbps * count, info)) return true
     const est = ram(next, p.kbps)
     const share =
       !__FIREFOX__ && info && Number.isFinite(info.capacity) && info.capacity > 0
         ? ` (~${ramSharePercent(next, p.kbps, info.capacity)}% of your ${formatSystemRam(info.capacity)} RAM)`
         : ''
-    ramModalBody.textContent = `A ${duration(next)} rewind window uses roughly ${est} per open stream tab${share}. With multiple Twitch tabs open, this can use significant RAM.`
+    ramModalBody.textContent = `A ${duration(next)} rewind window uses roughly ${est} per player${share}. With multiple players open, this can use significant RAM.`
     if (count > 1)
       ramModalBody.textContent +=
-        ' Across ' + count + ' active players, that is about ' + ram(next, p.kbps * count) + '.'
+        ' Across ' +
+        count +
+        ' active players, that is about ' +
+        ram(next, p.kbps * count) +
+        (share && info ? ' (~' + ramSharePercent(next, p.kbps * count, info.capacity) + '% of RAM).' : '.')
     ramModal.hidden = false
     ramOk.focus()
     return new Promise<boolean>((resolve) => {
@@ -645,7 +629,6 @@ export async function settings(root: HTMLElement) {
   }
   const selectCustomBox = () => {
     showTime(p.window, true)
-    if (parseCustomSeconds() === undefined) markEmptyCustom(true)
   }
   timeEntry.addEventListener('focusin', selectCustomBox)
   timeEntry.addEventListener('click', (e) => {
@@ -657,7 +640,6 @@ export async function settings(root: HTMLElement) {
     const clamped = rewindSeconds(next)
     const unit = unitSeconds()
     if (clamped === p.window && custom === p.customWindow && (!custom || unit === p.windowUnit)) {
-      markEmptyCustom(false)
       sync()
       return
     }
@@ -669,70 +651,57 @@ export async function settings(root: HTMLElement) {
       confirming = false
     }
     if (!ok) {
-      unitSelect.value = committedUnit
-      markEmptyCustom(false)
       sync()
       return
     }
     p.window = clamped
     p.customWindow = custom
-    if (custom) {
-      p.windowUnit = unit
-      committedUnit = String(unit)
-    }
-    markEmptyCustom(false)
+    if (custom) p.windowUnit = unit
     await save()
   }
-  seconds.oninput = () => {
-    updateCustomRam()
+  // The number and its unit form a single draft. Committing on number
+  // change alone can prune 300 seconds to 10 before "minutes" is selected.
+  const updateTimeDraft = () => {
+    editingTime = true
+    syncUnitBounds()
     showTime(p.window, true)
-    // Do not prune a recording while the viewer is still typing a longer time.
-    markEmptyCustom(!seconds.value)
+    updateCustomRam()
   }
-  seconds.onkeydown = (e) => {
+  seconds.oninput = updateTimeDraft
+  unitSelect.onchange = updateTimeDraft
+  timeEntry.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       e.preventDefault()
-      markEmptyCustom(false)
       sync()
-    } else if (e.key === 'Enter') {
+    } else if (e.key === 'Enter' && e.target === seconds) {
       e.preventDefault()
       seconds.blur()
     }
-  }
-  unitSelect.onchange = () => {
-    syncUnitBounds()
-    showTime(p.window, true)
-    if (!seconds.value) {
-      markEmptyCustom(true)
-      updateCustomRam()
+  })
+  timeEntry.addEventListener('focusout', (e) => {
+    const next = e.relatedTarget
+    if (next instanceof Node && timeEntry.contains(next)) return
+    if (confirming) return
+    if (!editingTime || (next instanceof Element && next.closest('[data-seconds]'))) {
+      sync()
       return
     }
-    const v = seconds.valueAsNumber
-    if (!Number.isFinite(v)) {
-      markEmptyCustom(true)
-      updateCustomRam()
+    const value = parseCustomSeconds()
+    if (value === undefined) {
+      const invalid = !!seconds.value
+      sync()
+      if (invalid) say('Choose a time from 5 seconds to 2 hours.')
       return
     }
-    void applyWindow(v * unitSeconds(), true)
-  }
+    void applyWindow(value, true)
+  })
   const sync = () => {
+    editingTime = false
+    unitSelect.value = String(p.windowUnit)
     root.querySelector<HTMLElement>('#channels')!.hidden = p.auto !== 'list'
     root.querySelector<HTMLElement>('#manual')!.hidden = p.auto !== 'manual'
-    if (emptyCustom) {
-      syncUnitBounds()
-      rates()
-      showTime(p.window, true)
-      return
-    }
-    if (!p.customWindow) {
-      seconds.value = ''
-      syncUnitBounds()
-    } else {
-      unitSelect.value = String(p.windowUnit)
-      committedUnit = unitSelect.value
-      syncUnitBounds()
-      seconds.value = String(Number((p.window / unitSeconds()).toFixed(2)))
-    }
+    syncUnitBounds()
+    seconds.value = p.customWindow ? String(Number((p.window / unitSeconds()).toFixed(2))) : ''
     rates()
     showTime(p.window, p.customWindow)
   }
@@ -761,18 +730,14 @@ export async function settings(root: HTMLElement) {
     })
   }
   chrome.storage.onChanged.addListener(onStorageChanged)
-  let flushed = false
-  const flushEmptyCustom = () => {
-    clearInterval(poll)
-    chrome.storage.onChanged.removeListener(onStorageChanged)
-    if (flushed || !emptyCustom) return
-    flushed = true
-    p.window = defaults.window
-    p.customWindow = false
-    void chrome.storage.local.set({ settings: p })
-  }
-  window.addEventListener('pagehide', flushEmptyCustom, { once: true })
-  window.addEventListener('unload', flushEmptyCustom, { once: true })
+  window.addEventListener(
+    'pagehide',
+    () => {
+      clearInterval(poll)
+      chrome.storage.onChanged.removeListener(onStorageChanged)
+    },
+    { once: true },
+  )
   const bitrate = root.querySelector<HTMLInputElement>('[data-key=kbps]')!
   bitrate.onkeydown = (e) => {
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
@@ -795,15 +760,7 @@ export async function settings(root: HTMLElement) {
     const t = e.target as HTMLInputElement
     const key = t.dataset.key
     if (!key) return
-    if (key === 'window') {
-      if (!t.value || !Number.isFinite(t.valueAsNumber)) {
-        markEmptyCustom(true)
-        showTime(p.window, true)
-        return
-      }
-      void applyWindow(t.valueAsNumber * unitSeconds(), true)
-      return
-    }
+    if (key === 'window') return
     if (key === 'kbps') {
       bitrate.value = String(p.kbps)
       rates()

@@ -142,8 +142,9 @@ export const clock = (n: number) => {
     ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
     : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
+// A packed timeline can sum to 5.999999999999999 for six seconds of media.
 export function hms(seconds: number) {
-  const total = Math.max(0, Math.floor(seconds))
+  const total = Math.max(0, Math.floor(seconds + 1e-6))
   const h = Math.floor(total / 3600)
   const m = Math.floor((total % 3600) / 60)
   const s = total % 60
@@ -172,6 +173,24 @@ const clean = (name: string) => {
     .replace(/^[.]+|[ .]+$/g, '')
   return /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(safe) ? '_' + safe : safe
 }
+// Use the largest picture and the range of source rates. An encoder rate
+// limit is not a claim that every frame in a variable-rate file runs at it.
+export function exportQuality(runs: { quality: string }[]) {
+  if (runs.length === 1) return runs[0].quality
+  let height = 0,
+    low = Infinity,
+    high = 0
+  for (const { quality } of runs) {
+    const match = /^(\d+)p(\d+)$/.exec(quality)
+    if (!match) continue
+    height = Math.max(height, Number(match[1]))
+    low = Math.min(low, Number(match[2]))
+    high = Math.max(high, Number(match[2]))
+  }
+  if (!height) return runs.find((run) => run.quality)?.quality ?? ''
+  return height + 'p' + low + (low === high ? '' : '-' + high)
+}
+
 export function filename(p: Prefs, meta: Meta, recorded: number, quality: string) {
   const d = new Date(recorded),
     part = (x: number) => String(x).padStart(2, '0')

@@ -1,3 +1,4 @@
+import type { AudioBlobSlice, AudioSpan } from './audio.ts'
 import { transcodeFromRing, workerDecoder } from './transcode-ring.ts'
 import {
   Input,
@@ -12,7 +13,7 @@ import {
   type AudioCodec,
 } from 'mediabunny'
 import { AudioStreamReader, mp4Output } from './mp4.ts'
-import { bound, type Stats, type Result, type Raw } from './shared.ts'
+import { bound, exportQuality, type Stats, type Result, type Raw } from './shared.ts'
 
 const join = (...parts: Uint8Array[]) => {
   const out = new Uint8Array(parts.reduce((sum, a) => sum + a.length, 0))
@@ -817,7 +818,6 @@ export class Ring {
     const audio: AlignedAudio[] = []
     let outOffset = 0
     let bestV = grouped[0][0].v
-    let bestQuality = ''
 
     const sliceAudioRange = (minT: number, maxT: number) => {
       let lo = this.audioHead,
@@ -857,10 +857,7 @@ export class Ring {
       const fps = [24, 30, 60, 120].find((n) => Math.abs(rawFps - n) <= 1) ?? rawFps
       const outHeight = v.config.codedHeight ?? v.config.displayAspectHeight
       const quality = outHeight ? outHeight + 'p' + fps : ''
-      if (pixels(v) >= pixels(bestV) || !bestQuality) {
-        bestV = v
-        bestQuality = quality
-      }
+      if (!runs.length || pixels(v) >= pixels(bestV)) bestV = v
 
       const gaps = gs.slice(idx === 0 ? 1 : 0).filter((g) => g.cut).length
       const run: ExportRun = {
@@ -905,7 +902,7 @@ export class Ring {
       start,
       stop,
       totalDuration: outOffset,
-      quality: bestQuality || runs.at(-1)!.quality,
+      quality: exportQuality(runs),
       codec: runs[0].v.codec,
       preroll: Math.max(0, runs[0].start - runs[0].decodeStart),
       gaps: runs.reduce((sum, r) => sum + r.gaps, 0),
@@ -981,7 +978,7 @@ export class Ring {
         prev.duration = Math.max(prev.duration, Math.min(totalDuration, s.outT + s.dur) - prev.offset)
       }
     }
-    const slices: { blob: Blob; offset: number; duration: number }[] = []
+    const slices: AudioBlobSlice[] = []
     for (let i = 0; i < runs.length; i++) {
       const run = runs[i]
       const nextOffset = i + 1 < runs.length ? runs[i + 1].offset : totalDuration
@@ -991,9 +988,14 @@ export class Ring {
       output.addAudioTrack(sound)
       await output.start()
       let first = true
+      const coverage: AudioSpan[] = []
       for (const frame of run.frames) {
         signal?.throwIfAborted()
         const ts = Math.max(0, frame.outT - run.offset)
+        const end = Math.min(duration, ts + frame.dur)
+        const tail = coverage.at(-1)
+        if (tail && ts <= tail[1] + 0.05) tail[1] = Math.max(tail[1], end)
+        else if (end > ts) coverage.push([ts, end])
         await sound.add(
           frame.packet.clone({ timestamp: ts, duration: frame.dur }),
           first ? { decoderConfig: run.a.config } : undefined,
@@ -1001,7 +1003,7 @@ export class Ring {
         first = false
       }
       sound.close()
-      slices.push({ blob: await finish(), offset: run.offset, duration })
+      slices.push({ blob: await finish(), offset: run.offset, duration, coverage })
     }
     return slices
   }

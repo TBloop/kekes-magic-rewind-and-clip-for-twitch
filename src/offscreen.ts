@@ -115,12 +115,12 @@ chrome.runtime.onMessage.addListener((m, _sender, respond) => {
   try {
     if (m.type === 'usage') {
       let bytes = 0,
-        tabs = 0
+        players = 0
       for (const n of streamBytes.values()) {
         bytes += n
-        if (n > 0) tabs++
+        if (n > 0) players++
       }
-      respond({ bytes, tabs })
+      respond({ bytes, players })
       return
     }
     if (m.release) {

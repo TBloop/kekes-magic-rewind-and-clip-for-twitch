@@ -1,11 +1,12 @@
+import type { AudioBlobSlice } from './audio.ts'
 import { conversions, previews, rememberReport, type Report } from './export-control.ts'
 import { stamp } from './range.ts'
-import { message, type ExportRequest, type ExportSummary, type Result } from './shared.ts'
+import { exportQuality, message, type ExportRequest, type ExportSummary, type Result } from './shared.ts'
 
 type PreparedAudioResult = {
   kind: 'audio-only'
   jobId: number
-  audioSlices: { blob: Blob; offset: number; duration: number }[]
+  audioSlices: AudioBlobSlice[]
   needsNormalize: boolean
   reencode: boolean
   meta: {
@@ -471,9 +472,7 @@ async function finishSegments(
   let segs = initialSegs
   const start = segs[0].start
   const end = start + segs.reduce((n, seg) => n + seg.end - seg.start, 0)
-  const quality = segs.reduce((best, seg) =>
-    parseInt(seg.quality) > parseInt(best.quality) ? seg : best,
-  ).quality
+  const quality = exportQuality(segs)
   const audio = segs.some((seg) => seg.audio)
   const gaps = segs.reduce((sum, seg) => sum + seg.gaps, 0)
   const codec = segs[0].codec

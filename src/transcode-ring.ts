@@ -285,17 +285,11 @@ export async function transcodeFromRing(
           return
         }
         if (!firstRawAudio) return
+        if (!audioConsistent) throw Error('Changing audio formats require conversion.')
         let first = true
         let lastTs = -1
         for (const frame of rawAudio) {
           checkCancel()
-          if (
-            !audioConsistent &&
-            (frame.a.codec !== firstRawAudio.codec ||
-              frame.a.config.codec.toLowerCase() !== firstRawAudio.config.codec.toLowerCase())
-          ) {
-            continue
-          }
           const ts = frame.outT
           if (ts <= lastTs) continue
           while (!videoDone && ts > videoTs + 4 && !signal?.aborted && !isCanceled?.()) {

@@ -68,13 +68,31 @@ try {
   assert.equal(await page.locator('.chosen small').textContent(), '~225 MB')
   await seconds.pressSequentially('600', {delay: 80})
   assert.equal(await page.evaluate(async () => (await chrome.storage.local.get('settings')).settings.window), 300)
+  // Tabbing into the unit picker must not commit a temporary 10-second buffer.
+  await page.evaluate(() => {
+    window.windowWrites = []
+    chrome.storage.onChanged.addListener(({ settings }) => {
+      if (settings) window.windowWrites.push(settings.newValue.window)
+    })
+  })
+  await seconds.fill('10')
+  await seconds.press('Tab')
+  await unit.selectOption('60')
+  await unit.press('Tab')
+  await page.waitForFunction(() => window.windowWrites.includes(600))
+  assert.deepEqual(await page.evaluate(() => window.windowWrites), [600])
+  await seconds.fill('6')
+  await seconds.press('Escape')
+  assert.equal(await seconds.inputValue(), '10')
+  assert.deepEqual(await page.evaluate(() => window.windowWrites), [600])
+  await unit.selectOption('1')
   await seconds.fill('83')
   assert.equal(await page.locator('.choices .chosen').count(), 0)
   assert.equal(await page.locator('.time-entry.custom').count(), 1)
   assert.equal(await estimate.textContent(), '~62 MB')
   assert((await label.textContent()).includes('Custom time'))
   await page.screenshot({ path: resolve(folder, 'custom-time.png') })
-  await seconds.press('Tab')
+  await seconds.press('Enter')
   await page.reload()
   assert.equal(await seconds.inputValue(), '83')
   assert.equal(await unit.inputValue(), '1')
@@ -85,7 +103,7 @@ try {
   assert.equal(await page.locator('.time-entry.custom').count(), 1)
   assert.equal(await seconds.inputValue(), '60')
   assert.equal(await estimate.textContent(), '~45 MB')
-  await seconds.press('Tab')
+  await seconds.press('Enter')
   await page.reload()
   assert.equal(await page.locator('.choices .chosen').count(), 0)
   assert.equal(await page.locator('.time-entry.custom').count(), 1)
@@ -97,7 +115,7 @@ try {
   await unit.selectOption('60')
   await seconds.fill('15')
   assert.equal(await estimate.textContent(), '~956 MB')
-  await seconds.press('Tab')
+  await seconds.press('Enter')
   await page.reload()
   assert.equal(await seconds.inputValue(), '15')
   assert.equal(await unit.inputValue(), '60')
@@ -148,7 +166,7 @@ try {
   assert.equal(await seconds.inputValue(), '2')
   assert.equal(await unit.inputValue(), '3600')
 
-  // Clicking into empty Custom time box highlights ONLY Custom time; closing without typing falls back to 2 minutes preset
+  // Clicking into empty Custom time box highlights ONLY Custom time; closing without typing preserves the previous window
   await page.locator('[data-seconds="300"]').click()
   assert.equal(await page.locator('[aria-pressed=true]').first().getAttribute('data-seconds'), '300')
   assert.equal(await seconds.inputValue(), '')
@@ -157,7 +175,7 @@ try {
   assert.equal(await page.locator('.time-entry.custom').count(), 1)
   await page.reload()
   await auto.waitFor()
-  assert.equal(await page.locator('[aria-pressed=true]').first().getAttribute('data-seconds'), '120')
+  assert.equal(await page.locator('[aria-pressed=true]').first().getAttribute('data-seconds'), '300')
   assert.equal(await page.locator('.time-entry.custom').count(), 0)
   assert.equal(await seconds.inputValue(), '')
 
@@ -171,7 +189,7 @@ try {
   assert.equal(await modal.isVisible(), false)
   assert.equal(await page.locator('[aria-pressed=true]').first().getAttribute('data-seconds'), '3600')
   await page.locator('[data-seconds="120"]').click()
-  console.log('Presets, independent custom time box, empty-close 2-min fallback, caution icons, RAM warning and Actual RAM passed')
+  console.log('Presets, independent custom time box, atomic number and unit edits, caution icons, RAM warning and buffered media passed')
 
   assert.equal(await channels.isVisible(), false)
   const stepOptions = await page.locator('[data-key=step] option').allTextContents()

@@ -25,7 +25,7 @@ try {
     menu.evaluate(async (op) => (await chrome.runtime.sendMessage({ to: 'background', op })).value, op)
   const mem = await call('memory')
   assert(mem.capacity > 0 && mem.availableCapacity >= 0)
-  assert.deepEqual(await call('usage'), { bytes: 0, tabs: 0 })
+  assert.deepEqual(await call('usage'), { bytes: 0, players: 0 })
   assert.equal(await menu.locator('#actual-ram').textContent(), '0 MB')
 
   await ctx.route('https://www.twitch.tv/**', (route) =>
@@ -49,31 +49,31 @@ try {
     throw Error('Timed out waiting for ' + predicate)
   }
   const { usage: twoTabs, stats } = await wait(
-    (u, s) => u.tabs === 2 && u.bytes > 0 && s.length === 2 && s.every((t) => t.bytes > 0),
+    (u, s) => u.players === 2 && u.bytes > 0 && s.length === 2 && s.every((t) => t.bytes > 0),
   )
   const summed = stats.reduce((n, s) => n + s.bytes, 0)
   assert(Math.abs(twoTabs.bytes - summed) < 200_000)
   await menu.waitForFunction(
-    () => /\(2 tabs\)$/.test(document.querySelector('main')?.shadowRoot?.querySelector('#actual-ram')?.textContent || ''),
+    () => /\(2 players\)$/.test(document.querySelector('main')?.shadowRoot?.querySelector('#actual-ram')?.textContent || ''),
     null,
     { timeout: 3000 },
   )
-  console.log('Two recording tabs actual RAM:', await menu.locator('#actual-ram').textContent())
+  console.log('Buffered media across two players:', await menu.locator('#actual-ram').textContent())
   await a.close()
-  await wait((u) => u.tabs === 1 && u.bytes > 0 && u.bytes < twoTabs.bytes)
+  await wait((u) => u.players === 1 && u.bytes > 0 && u.bytes < twoTabs.bytes)
   await menu.waitForFunction(
-    () => /\(1 tab\)$/.test(document.querySelector('main')?.shadowRoot?.querySelector('#actual-ram')?.textContent || ''),
+    () => /\(1 player\)$/.test(document.querySelector('main')?.shadowRoot?.querySelector('#actual-ram')?.textContent || ''),
     null,
     { timeout: 3000 },
   )
   await b.close()
-  await wait((u) => u.tabs === 0 && u.bytes === 0)
+  await wait((u) => u.players === 0 && u.bytes === 0)
   await menu.waitForFunction(
     () => document.querySelector('main')?.shadowRoot?.querySelector('#actual-ram')?.textContent === '0 MB',
     null,
     { timeout: 3000 },
   )
-  console.log('Live multi-tab Actual Current RAM Usage tracking and cleanup passed')
+  console.log('Live multi-tab buffered media tracking and cleanup passed')
 } finally {
   await ctx.close()
 }

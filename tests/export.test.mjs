@@ -248,3 +248,54 @@ test('a source-only HEVC trim tells the viewer about possible leading frames', a
   assert.equal(summary.sourceTrim, true)
   assert.equal(reports()[0].reason, 'HEVC decoder unavailable')
 })
+
+test('partial audio decoding cannot turn captured audio into silent padding', async (t) => {
+  const { decodeAudioSlices, AudioCoverage } = await import('../src/audio.ts')
+  const { Input, BufferSource, MP4, AudioSampleSink } = await import('mediabunny')
+  const { Ring } = await import('../src/media.ts')
+  const { sample, fragments } = await import('./fixture.mjs')
+  const ring = new Ring()
+  for (const data of fragments(sample()).slice(0, 8))
+    await ring.ingest({ type: 'data', mode: 'Original', key: 's1', offset: 0, data })
+  const job = ring.prepareAudioExport(0, 6, true, false, 'all', true)
+  const [slice] = await job.audioSlicesPromise
+  assert.equal(slice.coverage.length, 1)
+  assert(slice.coverage[0][1] > 5.95)
+  const input = new Input({ source: new BufferSource(await slice.blob.arrayBuffer()), formats: [MP4] })
+  t.after(() => input.dispose())
+  const track = await input.getPrimaryAudioTrack()
+  let stop = 1
+  t.mock.method(AudioSampleSink.prototype, 'samples', async function* () {
+    for (let i = 0; i < stop * 50; i++) {
+      const timestamp = i / 50
+      if (timestamp >= 2 && timestamp < 4) continue
+      yield {
+        numberOfChannels: 1,
+        timestamp,
+        sampleRate: 48000,
+        numberOfFrames: 960,
+        copyTo(v) {
+          v.fill(0.3)
+        },
+        close() {},
+      }
+    }
+  })
+  const run = (coverage) =>
+    decodeAudioSlices([{ ...slice, track, coverage }], 48000, 288000, 48000, async () => {})
+  await assert.rejects(run(slice.coverage), /lost part/)
+  stop = 6
+  await assert.rejects(run(slice.coverage), /lost part/)
+  // A gap present before conversion should remain a gap.
+  await run([
+    [0, 2],
+    [4, 6],
+  ])
+  const output = new AudioCoverage([[0, 6]])
+  output.add(-0.02, 3)
+  output.add(3.01, 2.97)
+  output.verify()
+  const short = new AudioCoverage([[0, 6]])
+  short.add(0, 2)
+  assert.throws(() => short.verify(), /lost part/)
+})

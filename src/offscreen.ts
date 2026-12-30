@@ -1,4 +1,5 @@
-import { buildExport, createWorkerBridge, runExportJob } from './export-job.ts'
+import { reports } from './export-control.ts'
+import { previewExport, clearPreview, createWorkerBridge, runExportJob } from './export-job.ts'
 import { message, type ExportRequest } from './shared.ts'
 
 const streamBytes = new Map<chrome.runtime.Port, number>()
@@ -31,6 +32,7 @@ chrome.runtime.onConnect.addListener((port) => {
   }
   streamBytes.set(port, 0)
   port.onMessage.addListener((m) => {
+    if (m.type === 'cut' || m.type === 'edit' || m.type === 'window') clearPreview(bridge)
     if (m.type === 'cancel-export-job') {
       portExports.get(m.id)?.abort()
       portExports.delete(m.id)
@@ -68,7 +70,7 @@ chrome.runtime.onConnect.addListener((port) => {
       }
       const work =
         m.type === 'preview-job'
-          ? buildExport(bridge, req, () => {}, controller.signal)
+          ? previewExport(bridge, req, controller.signal)
           : runExportJob(
               bridge,
               req,
@@ -97,6 +99,7 @@ chrome.runtime.onConnect.addListener((port) => {
     void chrome.runtime.lastError
     for (const c of portExports.values()) c.abort()
     portExports.clear()
+    clearPreview(bridge)
     bridge.abortAll()
     streamBytes.delete(port)
     worker.terminate()
@@ -125,8 +128,8 @@ chrome.runtime.onMessage.addListener((m, _sender, respond) => {
       respond(true)
       return
     }
-    const url = registerUrl(m.blob)
-    respond({ url })
+    if (m.type === 'reports') respond(reports())
+    else respond({ error: 'Unknown media request.' })
   } catch (e) {
     respond({ error: message(e) })
   }

@@ -6,18 +6,18 @@ on:
       publish_chrome:
         description: 'Publish to Chrome Web Store'
         type: boolean
-        default: true
+        default: false
       publish_edge:
         description: 'Publish to Edge Add-ons'
         type: boolean
-        default: true
+        default: false
       publish_firefox:
         description: 'Publish to Firefox AMO'
         type: boolean
-        default: true
+        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   release:
@@ -31,7 +31,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
 
       - name: Install dependencies
@@ -45,6 +45,20 @@ jobs:
 
       - name: Run unit tests
         run: pnpm test
+
+      - uses: browser-actions/setup-chrome@v2
+        id: chrome
+      - uses: browser-actions/setup-firefox@v1
+        id: firefox
+
+      - name: Verify packaged exports before publishing
+        timeout-minutes: 10
+        env:
+          BROWSER_PATH: ${{ steps.chrome.outputs.chrome-path }}
+          FIREFOX_PATH: ${{ steps.firefox.outputs.firefox-path }}
+        run: |
+          pnpm run smoke:export
+          pnpm run smoke:firefox
 
       - name: Lint Firefox package
         run: pnpm dlx addons-linter dist-firefox
@@ -61,6 +75,7 @@ jobs:
           zip -r "${BASE}-source.zip" src public build.mjs package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json README.md PRIVACY.md LICENSE
 
       - name: Publish to selected stores
+        if: inputs.publish_chrome || inputs.publish_edge || inputs.publish_firefox
         env:
           PUBLISH_CHROME: ${{ inputs.publish_chrome }}
           PUBLISH_EDGE: ${{ inputs.publish_edge }}

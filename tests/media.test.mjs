@@ -432,3 +432,45 @@ test('an open editor has bounded history and an export snapshot survives expiry'
   for (let attempt = 0; attempt < 2; attempt++)
     await inspect({ ...snapshot.meta, blob: await snapshot.finalize(null) })
 })
+
+test('empty fragmented AV1 config reads sequence data from the video itself',async()=>{
+  const {execFileSync}=await import('node:child_process')
+  const bytes=execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','testsrc2=s=160x90:r=10','-t','1','-c:v','libaom-av1','-cpu-used','8','-threads','2','-movflags','+frag_keyframe+empty_moov+default_base_moof','-f','mp4','pipe:1'])
+  const ring=new Ring()
+  for(const part of fragments(bytes)) await push(ring,part)
+  const snap=ring.prepareAudioExport(0,ring.stats().end,true,false,'all',false)
+  assert.equal(snap.meta.codec,'av1')
+  const blob=await snap.finalize(null)
+  const frames=execFileSync('ffprobe',['-v','error','-count_frames','-select_streams','v','-show_entries','stream=nb_read_frames','-of','csv=p=0','pipe:0'],{input:new Uint8Array(await blob.arrayBuffer())})
+  assert.equal(Number(frames),10)
+})
+
+test('changed sample rates with matching codec description start a new playback initialization',async()=>{
+  const ring=new Ring()
+  for(const part of chunks.slice(0,8))await push(ring,part)
+  for (const s of ring.sounds) if(s.t>=3) s.a={...s.a,config:{...s.a.config,sampleRate:44100}}
+  const first=await ring.render(0,6,1,'play')
+  assert.equal(first.end,3)
+  const second=await ring.render(first.end,6,3.04,'play')
+  assert.equal(second.start,3)
+  assert(second.audio)
+  const job=ring.prepareAudioExport(0,6,true,false,'all',false)
+  assert.equal(job.needsNormalize,true)
+  assert.equal((await job.audioSlicesPromise).length,2)
+  await assert.rejects(ring.render(0,6),/conversion required/)
+})
+
+test('HEVC open GOPs retain leading B frames only when their reference group is included',async()=>{
+  const {execFileSync}=await import('node:child_process')
+  const bytes=execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','testsrc2=s=160x90:r=30','-t','3','-c:v','libx265','-preset','ultrafast','-x265-params','log-level=error:pools=2:keyint=30:min-keyint=30:scenecut=0:open-gop=1:bframes=3:b-adapt=0','-movflags','+frag_keyframe+empty_moov+default_base_moof','-f','mp4','pipe:1'])
+  const ring=new Ring()
+  for(const part of fragments(bytes))await push(ring,part)
+  const frames=(input)=>Number(execFileSync('ffprobe',['-v','error','-count_frames','-select_streams','v','-show_entries','stream=nb_read_frames','-of','csv=p=0','pipe:0'],{input}))
+  const count=async (start)=>{
+    const job=ring.prepareAudioExport(start,ring.stats().end,true,false,'all',false)
+    const blob=await job.finalize(null)
+    return frames(new Uint8Array(await blob.arrayBuffer()))
+  }
+  assert.equal(await count(0),frames(bytes))
+  assert.equal(await count(1),60)
+})

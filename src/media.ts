@@ -24,6 +24,32 @@ const join = (...parts: Uint8Array[]) => {
   return out
 }
 
+// Some fragmented AV1 inputs signal the sequence header in-band and leave av1C empty.
+// Skip only that empty child of an av01 sample entry. Keep all offsets and media intact.
+function skipEmptyAv1Config(init: Uint8Array) {
+  const view = new DataView(init.buffer, init.byteOffset, init.byteLength)
+  const path = ['moov', 'trak', 'mdia', 'minf', 'stbl', 'stsd', 'av01', 'av1C']
+  function visit(start: number, end: number, depth: number) {
+    for (let i = start; i + 8 <= end; ) {
+      const size = view.getUint32(i)
+      const length = size === 1 && i + 16 <= end ? Number(view.getBigUint64(i + 8)) : size
+      const header = size === 1 ? 16 : 8
+      if (length < header || i + length > end) return
+      const type = String.fromCharCode(...init.subarray(i + 4, i + 8))
+      if (type === path[depth]) {
+        if (type === 'av1C') {
+          if (length === header) view.setUint32(i + 4, 0x66726565) // free
+        } else {
+          const skip = type === 'stsd' ? 8 : type === 'av01' ? 78 : 0
+          visit(i + header + skip, i + length, depth + 1)
+        }
+      }
+      i += length
+    }
+  }
+  visit(0, init.length, 0)
+}
+
 // SourceBuffer appends can split a box at any byte or contain several fragments.
 class Fragments {
   private partial = new Uint8Array()
@@ -48,6 +74,7 @@ class Fragments {
       if (type === 'ftyp') this.ftyp = box.slice()
       if (type === 'moov') {
         this.init = join(this.ftyp, box)
+        skipEmptyAv1Config(this.init)
         this.moof = new Uint8Array()
       }
       if (type === 'moof') this.moof = box.slice()
@@ -78,6 +105,19 @@ type Sound = Frame & { a: A }
 function compatible(x: V | A, y: V | A) {
   if (x === y) return true
   if (x.codec !== y.codec || x.config.codec.toLowerCase() !== y.config.codec.toLowerCase()) return false
+  // An absent or shared description does not imply identical stream parameters.
+  if (
+    'sampleRate' in x.config &&
+    'sampleRate' in y.config &&
+    (x.config.sampleRate !== y.config.sampleRate || x.config.numberOfChannels !== y.config.numberOfChannels)
+  )
+    return false
+  if (
+    'codedWidth' in x.config &&
+    'codedWidth' in y.config &&
+    (x.config.codedWidth !== y.config.codedWidth || x.config.codedHeight !== y.config.codedHeight)
+  )
+    return false
   const desc = (c: V | A) => {
     const d = c.config.description
     return d
@@ -134,6 +174,7 @@ function avcParameterSets(desc: AllowSharedBufferSource | undefined, allowEmpty 
     pos += len
   }
   if (!nalus.length) return allowEmpty ? new Uint8Array(0) : null
+  if (!numSps || !numPps || nalus.some((n, i) => (n[0] & 31) !== (i < numSps ? 7 : 8))) return null
   const total = nalus.reduce((s, n) => s + 4 + n.length, 0)
   const out = new Uint8Array(total)
   const view = new DataView(out.buffer)
@@ -147,14 +188,16 @@ function avcParameterSets(desc: AllowSharedBufferSource | undefined, allowEmpty 
   return out
 }
 
-function hasInBandSps(data: Uint8Array): boolean {
+function hasParameterSets(data: Uint8Array): boolean {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
-  let pos = 0
+  let pos = 0,
+    sps = false
   for (let checked = 0; checked < 8 && pos + 5 <= data.byteLength; checked++) {
     const len = view.getUint32(pos)
     if (len <= 0 || pos + 4 + len > data.byteLength) break
     const nalType = data[pos + 4] & 0x1f
-    if (nalType === 7) return true
+    if (nalType === 7) sps = true
+    if (nalType === 8 && sps) return true
     if (nalType === 5 || nalType === 1) break
     pos += 4 + len
   }
@@ -250,6 +293,7 @@ export class Ring {
     let rejectedKey = false
     try {
       for (const data of parser.feed(raw.data)) {
+        rejectedKey = false
         const input = new Input({ source: new BufferSource(data), formats: [MP4] })
         try {
           const video = await input.getPrimaryVideoTrack()
@@ -293,18 +337,27 @@ export class Ring {
             const codec = await audio.getCodec(),
               config = await audio.getDecoderConfig()
             if (codec && config) {
+              const audioSink = new EncodedPacketSink(audio)
               if (
                 this.activeAudioKey &&
                 this.activeAudioKey !== raw.key &&
                 now - this.activeAudioAt < 15000 &&
                 raw.key !== this.activeVideoKey
               ) {
-                continue
+                // Audio can have its own SourceBuffer. Permit an immediate chronological
+                // replacement, but ignore a second overlapping rendition.
+                const tail = this.sounds.at(-1)
+                const first = await audioSink.getFirstPacket()
+                if (tail && this.shift != null) {
+                  if (!first) continue
+                  const gap = first.timestamp + raw.offset + this.shift - tail.t - tail.packet.duration
+                  if (gap < -0.05 || gap > 0.25) continue
+                }
               }
               this.activeAudioKey = raw.key
               this.activeAudioAt = now
               const a = { codec, config }
-              for await (const packet of new EncodedPacketSink(audio).packets()) {
+              for await (const packet of audioSink.packets()) {
                 this.sound(packet, packet.timestamp + raw.offset, a)
               }
             }
@@ -385,7 +438,13 @@ export class Ring {
       this.gap = false
     }
     const g = this.last
-    if (!g || t < g.start - 0.001) return
+    if (!g) return
+    if (t < g.start - 0.001) {
+      // Open GOPs can carry the last B pictures of the previous group *after*
+      // the next keyframe in decode order. They are valid only with both groups.
+      const previous = this.groups.at(-2)
+      if (!previous || g.cut || g.changed || t < previous.end - 0.001 || g.start - t > 1.25) return
+    }
     if (t - g.start > 30 || g.video.length >= 6000) {
       this.cut()
       return
@@ -469,17 +528,40 @@ export class Ring {
     if (first < 0) throw Error('Waiting for a keyframe…')
     let last = first
     const v = this.groups[first].v
+    // A new audio configuration needs a fresh MSE initialization segment too,
+    // even when Twitch leaves the picture unchanged. Allow for AAC packet rounding.
+    const audioAt = (index: number) => {
+      const g = this.groups[index]
+      const t = g.start + Math.min(0.08, (g.end - g.start) / 2)
+      let lo = this.audioHead,
+        hi = this.sounds.length
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1
+        if (this.sounds[mid].t <= t) lo = mid + 1
+        else hi = mid
+      }
+      const packet = this.sounds[lo - 1]
+      return lo > this.audioHead && packet && t - packet.t < 0.2 ? packet.a : undefined
+    }
+    const anchorAudio = kind === 'play' ? audioAt(first) : undefined
+    const sameAudio = (index: number) => {
+      if (!anchorAudio) return true
+      const other = audioAt(index)
+      return !other || compatible(anchorAudio, other)
+    }
     // A single decoder configuration per output. Never splice incompatible resolutions.
     while (
       first > 0 &&
       this.groups[first].start > Math.max(stats.start, effectiveFrom) &&
-      compatible(v, this.groups[first - 1].v)
+      compatible(v, this.groups[first - 1].v) &&
+      sameAudio(first - 1)
     )
       first--
     while (
       last + 1 < this.groups.length &&
       this.groups[last + 1].start < end &&
-      compatible(v, this.groups[last + 1].v)
+      compatible(v, this.groups[last + 1].v) &&
+      sameAudio(last + 1)
     )
       last++
     // Feed playback whole groups so the next append can start on a keyframe.
@@ -500,7 +582,9 @@ export class Ring {
     if (stop - start < 0.06) throw Error('Wait for a little more video.')
     // Keep decode-order packets up to the last displayed frame so forward B-frame
     // references (whose presentation time is >= stop) remain intact for decoding.
-    const rawVideo = groups.flatMap((g) => g.video)
+    const rawVideo = groups.flatMap((g, i) =>
+      i ? g.video : g.video.filter((f) => f.t >= decodeStart - 0.001),
+    )
     const lastVideo = rawVideo.findLastIndex((p) => p.t < stop - 0.000001)
     const video = lastVideo < 0 ? [] : rawVideo.slice(0, lastVideo + 1)
     const minT = start - 0.000001
@@ -515,7 +599,7 @@ export class Ring {
     let aEnd = lo
     while (aEnd < this.sounds.length && this.sounds[aEnd].t < maxT) aEnd++
     const audio = this.sounds.slice(lo, aEnd)
-    const a = audio[0]?.a
+    const a = anchorAudio ?? audio[0]?.a
     const durs = video
       .slice(0, 300)
       .map((f) => f.packet.duration)
@@ -554,6 +638,9 @@ export class Ring {
       kind,
       alignStart,
     )
+    if (kind === 'clip' && a && audio.some((s) => !compatible(a, s.a)))
+      throw Error('Audio conversion required for this selection.')
+    let audioStarted = false
     const sound = a ? new EncodedAudioPacketSource(a.codec) : undefined
     const picture = new EncodedVideoPacketSource(v.codec)
     const { output, finish } = mp4Output(kind === 'play', stop - start <= 120)
@@ -585,8 +672,10 @@ export class Ring {
         await picture.add(stamp(video[i]), i ? undefined : { decoderConfig: v.config })
         i++
       } else {
-        if (sound && compatible(a, audio[j].a))
-          await sound.add(stamp(audio[j]), j ? undefined : { decoderConfig: a.config })
+        if (sound && compatible(a, audio[j].a)) {
+          await sound.add(stamp(audio[j]), audioStarted ? undefined : { decoderConfig: a.config })
+          audioStarted = true
+        }
         j++
       }
     }
@@ -679,13 +768,12 @@ export class Ring {
       const gs = grouped[idx]
       const v = gs[0].v
       const decodeStart = gs[0].start
-      const start =
-        idx === 0 ? (alignStart ? decodeStart : Math.max(decodeStart, effectiveFrom)) : decodeStart
+      const start = idx === 0 ? Math.max(decodeStart, effectiveFrom) : decodeStart
       const nextStart = idx + 1 < grouped.length ? grouped[idx + 1][0].start : end
       const rawStop = Math.min(end, gs.at(-1)!.end, nextStart)
       if (rawStop - start < 0.001) continue
 
-      const rawVideo = gs.flatMap((g) => g.video)
+      const rawVideo = gs.flatMap((g, i) => (i ? g.video : g.video.filter((f) => f.t >= decodeStart - 0.001)))
       const lastVideo = rawVideo.findLastIndex((p) => p.t < rawStop - 0.000001)
       const frames = lastVideo < 0 ? [] : rawVideo.slice(0, lastVideo + 1)
       if (!frames.length) continue
@@ -761,11 +849,15 @@ export class Ring {
     for (const r of plan.runs) {
       if (r.v.codec !== 'avc') return null
       if (!psMap.has(r.v)) {
-        const allowEmpty =
-          r.v.config.codec.toLowerCase().startsWith('avc3.') ||
-          (r.frames[0] != null && hasInBandSps(r.frames[0].packet.data))
+        // The avc3 tag alone cannot guarantee that a decoder can switch here.
+        if (r.frames[0]?.packet.type !== 'key') return null
+        const allowEmpty = hasParameterSets(r.frames[0].packet.data)
         const ps = avcParameterSets(r.v.config.description, allowEmpty)
-        if (!ps) return null
+        if (
+          !ps ||
+          (!ps.length && r.frames.some((f) => f.packet.type === 'key' && !hasParameterSets(f.packet.data)))
+        )
+          return null
         psMap.set(r.v, ps)
       }
     }
@@ -867,7 +959,7 @@ export class Ring {
     }
     const stampVideo = (e: { packet: EncodedPacket; outT: number; dur: number; ps?: Uint8Array }) => {
       const data =
-        e.ps && e.ps.length > 0 && e.packet.type === 'key' && !hasInBandSps(e.packet.data)
+        e.ps && e.ps.length > 0 && e.packet.type === 'key' && !hasParameterSets(e.packet.data)
           ? prependParameterSets(e.ps, e.packet.data)
           : undefined
       return e.packet.clone({
@@ -1094,12 +1186,18 @@ export class Ring {
         audio: !!plan.firstA,
         gaps: plan.gaps,
         segCount: plan.segCount,
+        sourceEnd: plan.runs.at(-1)!.stop,
+        audioChanges: plan.audio.reduce(
+          (n, s, i) => n + Number(i > 0 && !compatible(s.a, plan.audio[i - 1].a)),
+          0,
+        ),
       },
       finalize: async (
         audioInput: Blob | AudioStreamReader | null,
         onProgress?: (p: number) => void,
         isCanceled?: () => boolean,
         signal?: AbortSignal,
+        preferDefault = false,
       ) => {
         if (needsNormalize && !audioInput) throw Error('Audio conversion required for this selection.')
         if (reencode)
@@ -1112,6 +1210,7 @@ export class Ring {
             onProgress,
             isCanceled,
             signal,
+            preferDefault,
           )
         return this.muxLossless(
           stitch?.v ?? single.v,

@@ -1,5 +1,6 @@
-import { stamp } from './range'
-import { message, type ExportRequest, type ExportSummary, type Result } from './shared'
+import { conversions, previews, rememberReport, type Report } from './export-control.ts'
+import { stamp } from './range.ts'
+import { message, type ExportRequest, type ExportSummary, type Result } from './shared.ts'
 
 type PreparedAudioResult = {
   kind: 'audio-only'
@@ -16,7 +17,8 @@ type PreparedAudioResult = {
     audio: boolean
     gaps: number
     segCount?: number
-    cutEnds?: number[]
+    sourceEnd: number
+    audioChanges: number
   }
 }
 
@@ -29,6 +31,7 @@ export type PreparedExportResult = PreparedAudioResult | PreparedSegmentsResult
 
 // Only an audio failure can be fixed by removing the optional FFZ pass.
 class WorkerFailure extends Error {}
+class RetryVideo extends WorkerFailure {}
 
 type InternalJob = {
   resolve: (v: any) => void
@@ -116,7 +119,14 @@ export function createWorkerBridge(worker: Worker) {
         return true
       }
       jobs.delete(data.id)
-      if (data.error) job.reject(data.audioFailure ? Error(data.error) : new WorkerFailure(data.error))
+      if (data.error)
+        job.reject(
+          data.retryVideo
+            ? new RetryVideo(data.error)
+            : data.audioFailure
+              ? Error(data.error)
+              : new WorkerFailure(data.error),
+        )
       else job.resolve(data.result)
       return true
     },
@@ -142,11 +152,17 @@ export function createWorkerBridge(worker: Worker) {
       onProgress: (progress: number) => void,
       signal: AbortSignal,
       audioPort?: MessagePort,
+      preferDefault = false,
     ): Promise<Blob> {
       if (audioPort) {
-        return callWorker<Blob>({ type: 'export-finish', jobId, audioPort }, onProgress, signal, [audioPort])
+        return callWorker<Blob>(
+          { type: 'export-finish', jobId, preferDefault, audioPort },
+          onProgress,
+          signal,
+          [audioPort],
+        )
       }
-      return callWorker<Blob>({ type: 'export-finish', jobId, audioBlob }, onProgress, signal)
+      return callWorker<Blob>({ type: 'export-finish', jobId, preferDefault, audioBlob }, onProgress, signal)
     },
     releaseExport(jobId: number) {
       try {
@@ -177,19 +193,87 @@ export async function runExportJob(
   onProgress: (stage: string, progress: number) => void,
   signal: AbortSignal,
 ): Promise<ExportSummary> {
-  const began = performance.now()
-  const built = await buildExport(bridge, req, onProgress, signal)
-  if (signal.aborted) throw Error('Save canceled.')
-  const { blob, ...summary } = built
-  const ready = performance.now()
-  onProgress('Finalizing…', 1)
-  const downloadId = await deliver(blob, summary.quality)
-  console.info('[TWR] Download complete', {
-    buildMs: Math.round(ready - began),
-    deliveryMs: Math.round(performance.now() - ready),
-    bytes: blob.size,
-  })
-  return { ...summary, downloadId }
+  let then = performance.now()
+  const report: Report = {
+    mode: req.mode,
+    sourceSeconds: req.to - req.from,
+    stages: {},
+    attempts: 0,
+    outcome: 'Failed',
+  }
+  let stage = 'Preparing…'
+  const advance = (next: string, p: number) => {
+    if (next !== stage) {
+      const now = performance.now()
+      report.stages[stage] = (report.stages[stage] ?? 0) + Math.round(now - then)
+      then = now
+      stage = next
+    }
+    if (next) onProgress(next, p)
+  }
+  try {
+    const began = performance.now()
+    const cached = previewCache.get(bridge)
+    previewCache.delete(bridge)
+    const reuse = cached && cached.key === previewKey(req) && req.mode === 'clip' && req.fastMode
+    const built = reuse ? cached.result : await buildExport(bridge, req, advance, signal, report)
+    if (reuse) Object.assign(report, cached.details, { reason: 'Reused matching preview' })
+    report.outputSeconds = built.end - built.start
+    report.bytes = built.size
+    report.audio = !built.audio
+      ? 'None'
+      : built.processed
+        ? 'FFZ'
+        : built.audioWarning
+          ? 'Without FFZ'
+          : report.audioChanges
+            ? 'Converted'
+            : 'Copied'
+    if (signal.aborted) throw Error('Save canceled.')
+    const { blob, ...summary } = built
+    const ready = performance.now()
+    advance('Finalizing…', 0)
+    const downloadId = await deliver(blob, summary.quality)
+    console.info('[TWR] Download complete', {
+      buildMs: Math.round(ready - began),
+      deliveryMs: Math.round(performance.now() - ready),
+      bytes: blob.size,
+    })
+    report.outcome = 'Saved'
+    return { ...summary, downloadId }
+  } catch (e) {
+    report.outcome =
+      signal.aborted || /cancel+ed/i.test(message(e))
+        ? 'Canceled'
+        : stage === 'Finalizing…'
+          ? 'Interrupted'
+          : 'Failed'
+    throw e
+  } finally {
+    advance('', 0)
+    rememberReport(report)
+  }
+}
+
+const previewCache = new WeakMap<WorkerBridge, { key: string; result: Rendered; details: Partial<Report> }>()
+function previewKey(req: RenderRequest) {
+  return JSON.stringify([req.from, req.to, req.profile])
+}
+export function clearPreview(bridge: WorkerBridge) {
+  previewCache.delete(bridge)
+}
+export async function previewExport(bridge: WorkerBridge, req: RenderRequest, signal: AbortSignal) {
+  clearPreview(bridge)
+  const release = await previews.acquire(signal, () => {})
+  try {
+    const details: Partial<Report> = {}
+    const result = await buildExport(bridge, req, () => {}, signal, details)
+    if (!signal.aborted && !result.audioWarning && result.size <= 64 * 1024 * 1024)
+      previewCache.set(bridge, { key: previewKey(req), result, details })
+    return result
+  } finally {
+    release()
+  }
 }
 
 export async function buildExport(
@@ -197,6 +281,7 @@ export async function buildExport(
   req: RenderRequest,
   onProgress: (stage: string, progress: number) => void,
   signal: AbortSignal,
+  details: Partial<Report> = {},
 ): Promise<Rendered> {
   const muxStage = req.mode === 'all' ? 'Saving all…' : req.fastMode ? 'Saving…' : 'Preparing…'
   onProgress(muxStage, 0)
@@ -215,20 +300,47 @@ export async function buildExport(
     const { jobId, audioSlices, needsNormalize, reencode, meta } = prepared
     const duration = meta.end - meta.start
     const wantsFfz = !!req.profile && audioSlices.length > 0
-    const saveStage = reencode ? 'Converting video…' : 'Copying video…'
+    const videoChanges = (meta.segCount ?? 1) - 1
+    Object.assign(details, {
+      videoChanges,
+      audioChanges: meta.audioChanges,
+      sourceSeconds: meta.sourceEnd - req.from,
+      route: reencode ? 'H.264 conversion' : videoChanges ? 'H.264 source switch' : 'Source copy',
+      reason: videoChanges
+        ? reencode
+          ? 'Quality or format changed'
+          : 'Fast Mode'
+        : reencode
+          ? 'Precise trim or codec conversion'
+          : 'Compatible source',
+    })
+    const saveStage = reencode
+      ? videoChanges
+        ? 'Converting quality change…'
+        : 'Converting video…'
+      : 'Copying video…'
     let processed = false
     let audioWarning = ''
     let retried = false
     const check = () => {
       if (signal.aborted) throw Error('Save canceled.')
     }
-    const attempt = async (applyFfz: boolean) => {
+    const attempt = async (applyFfz: boolean, preferDefault = false) => {
+      details.attempts = (details.attempts ?? 0) + 1
+      const videoStage = preferDefault ? 'Retrying video…' : retried ? 'Retrying without FFZ…' : saveStage
       check()
       if (!applyFfz && !needsNormalize) {
-        onProgress(saveStage, 0)
-        return bridge.finishAudioExport(jobId, null, (p) => onProgress(saveStage, p), signal)
+        onProgress(videoStage, 0)
+        return bridge.finishAudioExport(
+          jobId,
+          null,
+          (p) => onProgress(videoStage, p),
+          signal,
+          undefined,
+          preferDefault,
+        )
       }
-      const stage = reencode ? saveStage : applyFfz ? 'Applying FFZ audio…' : 'Joining audio…'
+      const stage = reencode || retried ? videoStage : applyFfz ? 'Applying FFZ audio…' : 'Joining audio…'
       onProgress(stage, 0)
       const { prepareAudioStream } = await import('./audio')
       const streamer = await prepareAudioStream(
@@ -250,6 +362,7 @@ export async function buildExport(
           },
           attemptSignal,
           ch.port2,
+          preferDefault,
         )
         const audio = streamer.run(
           ch.port1,
@@ -272,17 +385,26 @@ export async function buildExport(
       }
     }
     let blob: Blob
+    let release: undefined | (() => void)
     try {
+      if (reencode)
+        release = await conversions.acquire(signal, () => onProgress('Waiting for video encoder…', 0))
       try {
         blob = await attempt(wantsFfz)
         processed = wantsFfz
       } catch (e) {
         check()
-        if (!wantsFfz || e instanceof WorkerFailure) throw e
-        retried = true
-        audioWarning = 'FFZ unavailable · saved without compression'
-        console.warn('[TWR] Retrying snapshot without FFZ', message(e))
-        blob = await attempt(false)
+        if (e instanceof RetryVideo) {
+          retried = true
+          blob = await attempt(wantsFfz, true)
+          processed = wantsFfz
+        } else {
+          if (!wantsFfz || e instanceof WorkerFailure) throw e
+          retried = true
+          audioWarning = 'FFZ unavailable · saved without compression'
+          console.warn('[TWR] Retrying snapshot without FFZ', message(e))
+          blob = await attempt(false)
+        }
       }
     } catch (e) {
       check()
@@ -292,6 +414,7 @@ export async function buildExport(
           : '') + message(e),
       )
     } finally {
+      release?.()
       bridge.releaseExport(jobId)
     }
     check()
@@ -318,7 +441,20 @@ export async function buildExport(
     }
   }
   if (signal.aborted) throw Error('Save canceled.')
-  return finishSegments(prepared.segments, req, onProgress, signal)
+  details.route = 'Browser conversion'
+  details.reason = 'Worker codecs unavailable'
+  details.attempts = 1
+  details.videoChanges = prepared.segments.length - 1
+  const release = await conversions.acquire(signal, () => onProgress('Waiting for video encoder…', 0))
+  try {
+    const result = await finishSegments(prepared.segments, req, onProgress, signal, () => {
+      details.attempts = 2
+    })
+    if (!result.reencoded) details.route = 'Source copy'
+    return result
+  } finally {
+    release()
+  }
 }
 
 async function finishSegments(
@@ -326,6 +462,7 @@ async function finishSegments(
   req: RenderRequest,
   onProgress: (stage: string, progress: number) => void,
   signal: AbortSignal,
+  retry: () => void,
 ): Promise<Rendered> {
   let segs = initialSegs
   const start = segs[0].start
@@ -349,7 +486,7 @@ async function finishSegments(
     req.mode === 'all' ? segCount > 1 : segCount > 1 || (!req.fastMode && !alreadyCleanAvc)
 
   if (shouldReencode) {
-    const encodeStage = segCount > 1 ? 'Stitching quality change…' : 'Saving…'
+    let encodeStage = segCount > 1 ? 'Stitching quality change…' : 'Saving…'
     console.info('[TWR] re-encoding export', {
       mode: req.mode,
       fastMode: req.fastMode,
@@ -367,14 +504,18 @@ async function finishSegments(
         (p) => onProgress(encodeStage, p),
         signal,
         req.profile && audio ? req.profile : undefined,
+        () => {
+          retry()
+          encodeStage = 'Retrying conversion…'
+          onProgress(encodeStage, 0)
+        },
       )
       if (signal.aborted) throw Error('Save canceled.')
-      if (compat.blob?.size) {
-        outBlob = compat.blob
-        reencoded = compat.encoded
-        processed = compat.processed
-        if (compat.audioWarning) audioWarning = compat.audioWarning
-      }
+      if (!compat.blob?.size) throw Error('Empty video conversion.')
+      outBlob = compat.blob
+      reencoded = compat.encoded
+      processed = compat.processed
+      if (compat.audioWarning) audioWarning = compat.audioWarning
     } catch (e) {
       if (signal.aborted) throw Error('Save canceled.')
       if (segCount > 1) {

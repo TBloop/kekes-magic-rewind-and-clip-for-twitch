@@ -13,6 +13,8 @@ test('Firefox build produces a valid MV3 package separate from Chromium dist', (
   assert(existsSync(join(dir, 'tap.js')))
   assert(existsSync(join(dir, 'content.js')))
   assert(existsSync(join(dir, 'popup.js')))
+  assert(!existsSync(join(dir, 'check.html')))
+  assert(!existsSync(join(dir, 'check.js')))
   assert(!existsSync(join(dir, 'offscreen.html')))
   assert(!existsSync(join(dir, 'offscreen.js')))
 

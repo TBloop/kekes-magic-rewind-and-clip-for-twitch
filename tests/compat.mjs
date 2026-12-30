@@ -5,7 +5,14 @@ import { chromium } from 'playwright-core'
 import { controls } from './controls.mjs'
 import assert from 'node:assert/strict'
 import { extensionsForTest, inspectExtensions } from './addons.mjs'
+import {cpSync,copyFileSync,mkdtempSync} from 'node:fs'
+import {join} from 'node:path'
 const extensions = extensionsForTest(true)
+const scratch=mkdtempSync(join('.test-data','compat-rewind-'))
+const rewind=extensions.indexOf(extensionsForTest(false)[0])
+cpSync(extensions[rewind],scratch,{recursive:true})
+for(const file of ['check.html','check.js']) copyFileSync(join('public',file),join(scratch,file))
+extensions[rewind]=join(process.cwd(),scratch)
 const ctx = await chromium.launchPersistentContext('', {
   executablePath: browserPath,
   headless: true,

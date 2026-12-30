@@ -1,3 +1,4 @@
+import { RetryVideo } from './transcode-ring.ts'
 import { Ring } from './media.ts'
 import { AudioStreamReader } from './mp4.ts'
 import { message, rewindSeconds } from './shared.ts'
@@ -8,12 +9,12 @@ const activeJobs = new Map<number, AbortController>()
 const prepared = new Map<
   number,
   {
-    reencode: boolean
     finalize: (
       audioInput: Blob | AudioStreamReader | null,
       onProgress?: (progress: number) => void,
       isCanceled?: () => boolean,
       signal?: AbortSignal,
+      preferDefault?: boolean,
     ) => Promise<Blob>
   }
 >()
@@ -54,7 +55,7 @@ self.onmessage = ({ data: m }) => {
       return
     }
     const controller = startJob(id)
-    const audioInput = audioPort ? new AudioStreamReader(audioPort, entry.reencode) : (m.audioBlob ?? null)
+    const audioInput = audioPort ? new AudioStreamReader(audioPort) : (m.audioBlob ?? null)
     entry
       .finalize(
         audioInput,
@@ -63,12 +64,14 @@ self.onmessage = ({ data: m }) => {
         },
         () => controller.signal.aborted,
         controller.signal,
+        !!m.preferDefault,
       )
       .then((result) => send({ id, result }))
       .catch((e) =>
         send({
           id,
           error: message(e),
+          retryVideo: e instanceof RetryVideo,
           audioFailure: audioInput instanceof AudioStreamReader && audioInput.failed,
         }),
       )
@@ -112,7 +115,7 @@ self.onmessage = ({ data: m }) => {
             controller.signal,
           )
           if (snap) {
-            prepared.set(id, { reencode: snap.reencode, finalize: snap.finalize })
+            prepared.set(id, { finalize: snap.finalize })
             snap.audioSlicesPromise
               .then((audioSlices) => {
                 if (controller.signal.aborted) {

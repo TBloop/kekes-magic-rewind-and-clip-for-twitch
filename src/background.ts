@@ -70,13 +70,6 @@ async function downloadUrl(name: string, url: string, saveAs = true, signal?: Ab
     await release(url)
   }
 }
-async function download(name: string, blob: Blob, saveAs = true) {
-  await prepare()
-  const { url, error } = await chrome.runtime.sendMessage({ to: 'offscreen', blob })
-  if (!url) throw Error(error || 'Could not create download.')
-  return downloadUrl(name, url, saveAs)
-}
-
 async function streams() {
   const tabs = await chrome.tabs.query({ url: chrome.runtime.getManifest().host_permissions })
   const targets = await Promise.all(
@@ -152,11 +145,8 @@ async function handle(m: any, sender?: chrome.runtime.MessageSender): Promise<un
         deliveries.delete(url)
       }
     }
-    case 'export': {
-      const { meta, recorded, quality, blob, saveAs = true } = m
-      if (!(blob instanceof Blob) || !blob.size) throw Error('Empty recording. Check your browser version.')
-      return download(filename(await prefs(), meta, recorded, quality), blob, saveAs !== false)
-    }
+    case 'reports':
+      return chrome.runtime.sendMessage({ to: 'offscreen', type: 'reports' }).catch(() => [])
     default:
       throw Error('Unknown replay request.')
   }

@@ -237,6 +237,14 @@ export class Playback {
   get looping() {
     return !!this.current?.video.loop
   }
+  // The MP4 can contain decoder reference pictures or a partial AAC packet
+  // after the selected out point. The editor's animation tick bounds playback
+  // to the selection, even when native looping would wait for those packets.
+  enforceLoopEnd() {
+    const c = this.current
+    if (!c?.video.loop || c.paused || c.video.seeking || this.pending) return
+    if (c.video.currentTime >= c.end - c.base) c.video.currentTime = 0
+  }
   releaseLoop() {
     if (this.current?.video.loop) this.current.video.loop = false
   }

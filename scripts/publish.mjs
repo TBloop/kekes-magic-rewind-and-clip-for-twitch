@@ -26,7 +26,7 @@ function makeAmoJwt(issuer, secret) {
 }
 
 async function publishChrome() {
-  if (env.PUBLISH_CHROME === 'false' || args.has('--skip-chrome')) {
+  if (env.PUBLISH_CHROME !== 'true' || args.has('--skip-chrome')) {
     console.log('[Chrome] Skipped (disabled)')
     return
   }
@@ -103,7 +103,7 @@ async function publishChrome() {
 }
 
 async function publishEdge() {
-  if (env.PUBLISH_EDGE === 'false' || args.has('--skip-edge')) {
+  if (env.PUBLISH_EDGE !== 'true' || args.has('--skip-edge')) {
     console.log('[Edge] Skipped (disabled)')
     return
   }
@@ -127,7 +127,8 @@ async function publishEdge() {
     throw Error(`Edge upload failed (${uploadRes.status}): ${await uploadRes.text()}`)
   }
   const loc = uploadRes.headers.get('location')
-  if (loc) {
+  if (!loc) throw Error('Edge upload returned no operation location')
+  {
     const opUrl = loc.startsWith('http')
       ? loc
       : loc.startsWith('/')
@@ -136,7 +137,9 @@ async function publishEdge() {
     let succeeded = false
     for (let i = 0; i < 40; i++) {
       await sleep(3000)
+      if (new URL(opUrl).origin !== new URL(baseUrl).origin) throw Error('Unexpected Edge operation origin')
       const statusRes = await fetch(opUrl, { headers: auth })
+      if (!statusRes.ok) throw Error('Edge validation request failed (' + statusRes.status + ')')
       const status = await statusRes.json()
       if (status.status === 'Succeeded') {
         succeeded = true
@@ -161,7 +164,7 @@ async function publishEdge() {
 }
 
 async function publishFirefox() {
-  if (env.PUBLISH_FIREFOX === 'false' || args.has('--skip-firefox')) {
+  if (env.PUBLISH_FIREFOX !== 'true' || args.has('--skip-firefox')) {
     console.log('[Firefox] Skipped (disabled)')
     return
   }
@@ -189,18 +192,22 @@ async function publishFirefox() {
     throw Error(`Firefox upload failed (${uploadRes.status}): ${JSON.stringify(uploadData)}`)
   }
 
-  let uuid = uploadData.uuid
+  const uuid = uploadData.uuid
+  let valid = false
   for (let i = 0; i < 40; i++) {
     const checkRes = await fetch(`https://addons.mozilla.org/api/v5/addons/upload/${uuid}/`, {
       headers: auth(),
     })
+    if (!checkRes.ok) throw Error('Firefox validation request failed (' + checkRes.status + ')')
     const check = await checkRes.json()
     if (check.processed) {
-      if (!check.valid) throw Error(`Firefox validation failed: ${JSON.stringify(check.validation)}`)
+      if (check.valid !== true) throw Error(`Firefox validation failed: ${JSON.stringify(check.validation)}`)
+      valid = true
       break
     }
     await sleep(3000)
   }
+  if (!valid) throw Error('Firefox upload validation timed out')
 
   const verForm = new FormData()
   verForm.append('upload', uuid)

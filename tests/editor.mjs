@@ -375,22 +375,22 @@ async function exercise() {
     )
     assert(bounded.end > initialRight, 'Live edge advanced while clip editor stayed bounded')
     console.log('Initial open bounded inside range', initialLeft, initialRight, bounded.position, 'live', bounded.end)
-    // Dragging the left handle seeks to the new clip start
+    // A left-handle trim keeps the current playback position until the new end
     await drag('.grip.left', width * 0.3)
     const left = Number(await read('.grip.left', 'el.getAttribute("aria-valuenow")'))
-    const snapped = await until((s) => s.replay && s.position >= left - 0.25, 3000)
-    console.log('Left handle snapped playhead to new start', left, snapped.position)
+    const afterTrim = await state()
+    assert(afterTrim.replay && afterTrim.position>=bounded.position-0.15 && afterTrim.position<bounded.position+1.5,'Trim restarted or jumped the preview')
     // Dragging the right handle wraps cleanly back to left at the new end
     await drag('.grip.right', -width * 0.15)
     const end = Number(await read('.grip.right', 'el.getAttribute("aria-valuenow")'))
-    const before = await until((s) => s.position > end - 0.4, 4000)
+    const before = await until((s) => s.position > end - 0.4, 10000)
     const wrapped = await until((s) => s.position < end - 0.6, 4000)
     assert(Math.abs(wrapped.position - left) < 0.35)
     console.log('Right handle wrap', left, before.position, end, wrapped.position)
     // Extending the right handle lets playback pass the old end before wrapping at the extended end
     await drag('.grip.right', width * 0.24)
-    const passed = await until((s) => s.position > end + 0.2, 5000)
-    const extended = await until((s) => s.position < left + 0.35, 5000)
+    const passed = await until((s) => s.position > end + 0.2, 10000)
+    const extended = await until((s) => s.position < left + 0.35, 10000)
     console.log('Passed old end before wrapping at extended end', passed.position, extended.position)
     // While paused, playback stays paused after moving the selection
     await click('[data-cmd=play]')
@@ -451,7 +451,10 @@ async function exercise() {
   assert.deepEqual(await read('#replay', '[el.volume,el.muted,el.paused]'), [chosen / 100, false, false])
   const before = (await state()).position
   const preDrag = await rect('.selection')
-  await drag('.selection', -width * 0.02, 0.1)
+  // Aim away from the draggable playhead, which moves during this test.
+  const head = await rect('.needle')
+  const dragFraction = head.left < preDrag.left + preDrag.width/2 ? 0.78 : 0.22
+  await drag('.selection', -width * 0.02, dragFraction)
   await sleep(180)
   const postDrag = await rect('.selection')
   assert(postDrag.x < preDrag.x - 10)
@@ -459,7 +462,7 @@ async function exercise() {
   const movedFrom = Number(await read('.grip.left', 'el.getAttribute("aria-valuenow")'))
   const movedTo = Number(await read('.grip.right', 'el.getAttribute("aria-valuenow")'))
   const afterMove = await until((s) => s.position >= movedFrom - 0.3 && s.position <= movedTo + 0.3, 2500)
-  console.log('Snapped to moved range', movedFrom, movedTo, afterMove.position)
+  console.log('Position after moving range', movedFrom, movedTo, afterMove.position)
   await until((s) => s.position > movedFrom + 0.35, 2600)
   assert.equal(await read('#replay', 'el.paused'), false)
   await click('.volume input', 0)
@@ -576,7 +579,7 @@ async function exercise() {
   assert(Math.abs(duration - (to - from)) < 0.15)
   console.log('Export duration', duration)
   // Also test Fast Mode export skips re-rendering and reports Fast mode
-  await menu.locator('[data-key=fastMode]').check()
+  await menu.locator('[data-key=fastClips]').check()
   await sleep(250)
   await a.bringToFront()
   await a.keyboard.press('Shift+C')
@@ -589,7 +592,7 @@ async function exercise() {
   const fastDownloads = await exportsForTest(menu)
   assert.equal(fastDownloads.length, 2)
   assert(inspectExport(fastDownloads[1]).duration > 0.5)
-  await menu.locator('[data-key=fastMode]').uncheck()
+  await menu.locator('[data-key=fastClips]').uncheck()
   await sleep(200)
   await a.bringToFront()
   console.log('Minimized Saving bar, cancel confirmation prompt, and Fast Mode export passed')

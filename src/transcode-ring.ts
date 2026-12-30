@@ -114,12 +114,9 @@ function estimateRunMetrics(runs: RingVideoRun[]) {
   return { width, height, fps, sourceBitrate }
 }
 
-// Re-encode directly from Ring's in-memory EncodedPackets inside the engine Worker:
-// - ZERO intermediate multi-GB segment Blobs (saves 2-3 GB peak RAM & prevents pagefile thrashing)
-// - ZERO BlobSource disk streaming / MP4 re-demuxing (~40% faster 1080p60 GPU transcode)
-// - Live MessagePort-streamed FFZ/normalized audio runs 100% IN PARALLEL with GPU video encoding
-// - Sample-accurate piecewise audio timeline alignment (zero A/V drift across gaps)
-// - Instant AbortSignal cancellation across every decoder, encoder, and audio waiter
+// Re-encode directly from the snapshot. A hardware failure is reported to the
+// host so it can restart both streams without retaining an hour of audio.
+export class RetryVideo extends Error {}
 export async function transcodeFromRing(
   runs: RingVideoRun[],
   rawAudio: RingAudioFrame[],
@@ -129,6 +126,7 @@ export async function transcodeFromRing(
   onProgress?: (progress: number) => void,
   isCanceled?: () => boolean,
   signal?: AbortSignal,
+  preferDefault = false,
 ): Promise<Blob> {
   const checkCancel = () => {
     if (signal?.aborted || isCanceled?.()) throw Error('Save canceled.')
@@ -175,9 +173,12 @@ export async function transcodeFromRing(
   const estimatedBitrate =
     sourceBitrate > 0 ? Math.round(sourceBitrate * 1.15) : Math.round(width * height * fps * 0.08)
   const bitrate = Math.min(20_000_000, Math.max(2_500_000, estimatedBitrate))
-  const hwEncCfg = await resolveWorkerAvcConfig(width, height, fps, bitrate, 'prefer-hardware')
+  const hwEncCfg = preferDefault
+    ? undefined
+    : await resolveWorkerAvcConfig(width, height, fps, bitrate, 'prefer-hardware')
   const swEncCfg = await resolveWorkerAvcConfig(width, height, fps, bitrate, 'no-preference')
-  if (!hwEncCfg && !swEncCfg) throw Error('H.264 encoder unavailable. Try Fast Mode for compatible source video.')
+  if (!hwEncCfg && !swEncCfg)
+    throw Error('H.264 encoder unavailable. Try Fast Mode for compatible source video.')
 
   // Prepare audio source info: live MessagePort stream, Blob fallback, or raw Ring packets.
   const audioReader = processedAudio instanceof AudioStreamReader ? processedAudio : null
@@ -544,7 +545,7 @@ export async function transcodeFromRing(
         return await runPass(hwEncCfg)
       } catch (e) {
         if (signal?.aborted || isCanceled?.()) throw e
-        if (swEncCfg && !audioReader?.failed) return await runPass(swEncCfg)
+        if (swEncCfg && !audioReader?.failed) throw new RetryVideo('Retry with the browser default encoder.')
         throw e
       }
     }

@@ -83,6 +83,7 @@ export async function compatible(
   onProgress?: (progress: number) => void,
   signal?: AbortSignal,
   profile?: Compression,
+  onRetry?: () => void,
 ): Promise<{ blob: Blob; encoded: boolean; processed: boolean; audioWarning?: string }> {
   const valid = segments.filter(
     (s) => s.blob instanceof Blob && Number.isFinite(s.duration) && s.duration > 0,
@@ -203,6 +204,7 @@ export async function compatible(
       ffzSound: AudioSampleSource | undefined,
       rawSound: EncodedAudioPacketSource | undefined,
       pace: PaceControl,
+      signal: AbortSignal,
     ) => {
       if (ffzSound && ffzCfg && profile) {
         let offset = 0
@@ -259,7 +261,7 @@ export async function compatible(
     // Preserve variable frame rates at WebCodecs microsecond precision.
     const minStep = 0.000001
 
-    const createVideoPace = () => {
+    const createVideoPace = (signal: AbortSignal) => {
       let curTs = 0
       let finished = false
       let wake: (() => void) | null = null
@@ -297,7 +299,12 @@ export async function compatible(
 
     // Direct WebCodecs VideoEncoder path: keeps a 16-frame GPU encode queue instead of
     // stalling every 4 frames and avoids per-frame VideoSampleSource wrapper/muxer waits.
-    const runDirectPass = async (encCfg: VideoEncoderConfig, applyFfz: boolean) => {
+    const runDirectPass = async (
+      encCfg: VideoEncoderConfig,
+      applyFfz: boolean,
+      signal: AbortSignal,
+      pass: AbortController,
+    ) => {
       const picture = new EncodedVideoPacketSource('avc')
       const ffzSound =
         applyFfz && ffzCfg
@@ -311,7 +318,7 @@ export async function compatible(
       else if (rawSound) output.addAudioTrack(rawSound)
       await output.start()
 
-      const vPace = createVideoPace()
+      const vPace = createVideoPace(signal)
       const encodeVideo = async () => {
         let encErr: unknown = null
         let vFirst = true
@@ -486,7 +493,15 @@ export async function compatible(
         }
       }
 
-      await Promise.all([encodeVideo(), runAudio(ffzSound, rawSound, vPace.pace)])
+      const tasks = [encodeVideo(), runAudio(ffzSound, rawSound, vPace.pace, signal)]
+      try {
+        await Promise.all(tasks)
+      } catch (e) {
+        pass.abort()
+        await output.cancel().catch(() => {})
+        await Promise.allSettled(tasks)
+        throw e
+      }
       signal?.throwIfAborted()
       onProgress?.(1)
       return {
@@ -500,6 +515,8 @@ export async function compatible(
     const runFallbackPass = async (
       hardwareAcceleration: 'prefer-hardware' | 'no-preference',
       applyFfz: boolean,
+      signal: AbortSignal,
+      pass: AbortController,
     ) => {
       const picture = new VideoSampleSource({
         codec: 'avc',
@@ -521,7 +538,7 @@ export async function compatible(
       else if (rawSound) output.addAudioTrack(rawSound)
       await output.start()
 
-      const vPace = createVideoPace()
+      const vPace = createVideoPace(signal)
       const encodeVideo = async () => {
         try {
           let globalFirst = true
@@ -607,7 +624,15 @@ export async function compatible(
         }
       }
 
-      await Promise.all([encodeVideo(), runAudio(ffzSound, rawSound, vPace.pace)])
+      const tasks = [encodeVideo(), runAudio(ffzSound, rawSound, vPace.pace, signal)]
+      try {
+        await Promise.all(tasks)
+      } catch (e) {
+        pass.abort()
+        await output.cancel().catch(() => {})
+        await Promise.allSettled(tasks)
+        throw e
+      }
       signal?.throwIfAborted()
       onProgress?.(1)
       return {
@@ -618,39 +643,30 @@ export async function compatible(
       }
     }
 
-    const wantFfz = !!ffzCfg
-    const tryModes = async (applyFfz: boolean) => {
-      const directCfg = directHwCfg ?? directSwCfg
-      if (directCfg) {
-        try {
-          return await runDirectPass(directCfg, applyFfz)
-        } catch (e) {
-          if (signal?.aborted) throw e
-          // Fall back if a GPU driver rejects the direct encoder config at runtime.
-        }
-      }
-      if (hwEncodeSupported) {
-        try {
-          return await runFallbackPass('prefer-hardware', applyFfz)
-        } catch (e) {
-          if (signal?.aborted) throw e
-          return await runFallbackPass('no-preference', applyFfz)
-        }
-      }
-      return await runFallbackPass('no-preference', applyFfz)
+    // The compatibility path also gets just one retry. Cancel both branches
+    // and release their encoder before allocating a second one.
+    const attempt = (retry: boolean) => {
+      const pass = new AbortController()
+      const job = signal ? AbortSignal.any([signal, pass.signal]) : pass.signal
+      const direct = directHwCfg ?? directSwCfg
+      if (direct && !retry) return runDirectPass(direct, !!ffzCfg, job, pass)
+      return runFallbackPass(
+        !retry && hwEncodeSupported ? 'prefer-hardware' : 'no-preference',
+        !retry && !!ffzCfg,
+        job,
+        pass,
+      )
     }
-
-    if (wantFfz) {
-      try {
-        return await tryModes(true)
-      } catch (e) {
-        if (signal?.aborted) throw e
-        // If FFZ audio processing failed mid-pass, retry cleanly with original audio.
-        const fallback = await tryModes(false)
-        return { ...fallback, processed: false, audioWarning: 'FFZ processing unavailable · original audio' }
-      }
+    try {
+      return await attempt(false)
+    } catch (e) {
+      if (signal?.aborted || (!directHwCfg && !directSwCfg && !hwEncodeSupported && !ffzCfg)) throw e
+      onRetry?.()
+      const result = await attempt(true)
+      return ffzCfg
+        ? { ...result, processed: false, audioWarning: 'FFZ processing unavailable · original audio' }
+        : result
     }
-    return await tryModes(false)
   } finally {
     for (const input of inputs) input.dispose()
   }

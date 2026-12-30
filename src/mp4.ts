@@ -15,13 +15,9 @@ export type AudioStreamMessage =
   | { type: 'end'; count: number }
   | { type: 'error'; error: string }
 
-// Receives batched encoded audio packets streamed over a MessagePort from
-// offscreen/background into engine.js. Set retain=true when the consumer may
-// retry (e.g. hardware -> software video encoder fallback); retain=false frees
-// every consumed packet immediately.
+// Consume each packet once. Retries rebuild audio from the same snapshot.
 export class AudioStreamReader {
   private port: MessagePort
-  private retain: boolean
   private items: (StreamedAudioPacket | undefined)[] = []
   private head = 0
   private meta: { codec: AudioCodec; decoderConfig: AudioDecoderConfig } | null = null
@@ -31,9 +27,8 @@ export class AudioStreamReader {
   private err: Error | null = null
   private waiters: (() => void)[] = []
 
-  constructor(port: MessagePort, retain = false) {
+  constructor(port: MessagePort) {
     this.port = port
-    this.retain = retain
     port.onmessageerror = () => {
       this.err = Error('Audio packet transfer failed.')
       this.ended = true
@@ -90,31 +85,19 @@ export class AudioStreamReader {
   }
 
   async *packets(signal?: AbortSignal): AsyncGenerator<EncodedPacket> {
-    let idx = this.retain ? 0 : this.head
-    let taken = this.retain ? 0 : this.consumed
     while (true) {
       signal?.throwIfAborted()
       if (this.err) throw this.err
-      if (idx < this.items.length) {
-        const item = this.items[idx]!
-        if (!this.retain) {
-          this.items[idx] = undefined
-          this.head = idx + 1
-          if (this.head >= 1024) {
-            this.items = this.items.slice(this.head)
-            idx = 0
-            this.head = 0
-          } else {
-            idx++
-          }
-        } else {
-          idx++
+      if (this.head < this.items.length) {
+        const item = this.items[this.head]!
+        this.items[this.head++] = undefined
+        if (this.head >= 1024) {
+          this.items = this.items.slice(this.head)
+          this.head = 0
         }
-        // A video retry can reread retained packets. Only grant credit once.
-        if (++taken > this.consumed) {
-          this.consumed = taken
-          if (!this.ended && taken % STREAM_BATCH_PACKETS === 0) this.port.postMessage({ consumed: taken })
-        }
+        this.consumed++
+        if (!this.ended && this.consumed % STREAM_BATCH_PACKETS === 0)
+          this.port.postMessage({ consumed: this.consumed })
         yield new EncodedPacket(new Uint8Array(item.data), item.type, item.timestamp, item.duration)
         continue
       }

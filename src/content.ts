@@ -801,7 +801,7 @@ async function saveClip() {
     category: textAt('[data-a-target="stream-game-link"],[data-a-target="stream-game-name"]'),
   }
   const recorded = Date.now() - Math.max(0, s.end - to) * 1000
-  const fastMode = !!capture.p.fastMode
+  const fastMode = !!capture.p.fastClips
   const profile = capture.p.ffz ? ffz(capture.video) : undefined
   const jobId = crypto.randomUUID()
   const controller = new AbortController()
@@ -847,7 +847,7 @@ async function saveClip() {
     }
     notice(
       'Clip saved',
-      `${meta.channel} · ${stamp(summary.end - summary.start)} · ${summary.quality} · ${size(summary.size)}${summary.audio ? '' : ' · No audio'}${summary.gaps ? ' · Gap skipped' : ''}${summary.processed ? ' · FFZ audio' : summary.audioWarning ? ' · ' + summary.audioWarning : ''}${summary.reencoded ? '' : fastMode ? ' · Fast mode' : ' · Source copy'}`,
+      `${meta.channel} · ${stamp(summary.end - summary.start)} · ${summary.quality} · ${size(summary.size)}${summary.audio ? '' : ' · No audio'}${summary.gaps ? ' · Gap skipped' : ''}${summary.processed ? ' · FFZ audio' : summary.audioWarning ? ' · ' + summary.audioWarning : ''}${summary.reencoded ? ' · Converted video' : fastMode ? ' · Fast mode' : ' · Source copy'}`,
       summary.downloadId,
     )
   } catch (e) {
@@ -1430,7 +1430,7 @@ function paint() {
     const label = exportStage || 'Saving…'
     if (saveLabel.textContent !== label) saveLabel.textContent = label
     if (exportProgress > 0) {
-      const pct = Math.round(bound(exportProgress, 0, 1) * 100)
+      const pct = Math.min(99, Math.round(bound(exportProgress, 0, 1) * 100))
       const pctText = pct + '%'
       if (savePct.textContent !== pctText) savePct.textContent = pctText
       saveProgressEl.classList.remove('indeterminate')
@@ -1547,6 +1547,7 @@ function drawScrubber(s = status()) {
 function animate(now = performance.now()) {
   frame = 0
   if (exporting || (!selection && (!player.video || dock.hidden))) return
+  if (selection && !drag?.moved) player.enforceLoopEnd()
   const interval = selection ? 1000 / 30 : 1000 / 15
   if (now - lastDraw >= interval) {
     const s = status()
@@ -1611,7 +1612,7 @@ function draw() {
     : stamp(clip.from - origin) + ' – ' + stamp(clip.to - origin)
   if (clipPoint.textContent !== point) clipPoint.textContent = point
   if (span.textContent !== times) span.textContent = times
-  const pct = Math.round(bound(exportProgress, 0, 1) * 100)
+  const pct = Math.min(99, Math.round(bound(exportProgress, 0, 1) * 100))
   const savingClip = exporting && exportMode === 'clip'
   const savingAll = exporting && exportMode === 'all'
   const label = savingClip
@@ -1733,20 +1734,16 @@ track.onpointerup = (e) => {
   drag = undefined
   tip.hidden = true
   if (moved && part !== 'seek') {
-    const target =
-      part === 'to'
-        ? player.paused
-          ? Math.max(selection.from, selection.to - 0.05)
-          : Math.max(selection.from, selection.to - 1.5)
-        : selection.from
-    void preview(target)
+    // A drag changes the loop boundaries only. Explicit timeline clicks still seek.
     loopRange()
   } else if (!moved && (part === 'move' || part === 'seek')) void preview(t)
   draw()
 }
 track.onlostpointercapture = () => {
+  const resume = drag?.moved && drag.part !== 'seek'
   drag = undefined
   tip.hidden = true
+  if (resume && selection) loopRange()
 }
 track.onpointerleave = () => {
   if (!drag) tip.hidden = true
@@ -1967,7 +1964,7 @@ chrome.runtime.onMessage.addListener((m, _sender, respond) => {
   // iframe, let the iframe's content script answer status and action requests.
   if (!capture.video && hasEmbedIframe()) return
   if (m.op === 'status') {
-    respond({ ...status(), target: frameTarget, exporting })
+    respond({ ...status(), target: frameTarget, exporting, exportStage })
     return
   }
   if (m.op === 'action') {

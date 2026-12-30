@@ -32,6 +32,19 @@ export function inspectExport(item) {
     ]).toString(),
   )
   assert.equal(streams.length, 2)
-  execFileSync('ffmpeg', ['-v', 'error', '-xerror', '-i', item.filename, '-f', 'null', '-'])
+  execFileSync('ffmpeg', [
+    '-v',
+    'error',
+    '-xerror',
+    '-i',
+    item.filename,
+    '-fps_mode',
+    'passthrough',
+    '-enc_time_base:v',
+    '1:1000000',
+    '-f',
+    'null',
+    '-',
+  ])
   return { duration: Number(format.duration), streams }
 }

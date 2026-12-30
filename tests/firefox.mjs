@@ -1,4 +1,6 @@
 // Live end-to-end smoke test against dist-firefox in real Firefox via WebDriver BiDi.
+import {inspectExport} from './downloads.mjs'
+import {readdirSync} from 'node:fs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -433,11 +435,27 @@ try {
   )
   console.log('Firefox Shift+J/L, replay key takeover, and chat-input protection passed')
 
+  await pressShift('s')
+  let filename
+  for(let i=0;i<100;i++){
+    await sleep(150)
+    const files=readdirSync(downloadsDir)
+    const saved=files.filter(n=>n.endsWith('.mp4'))
+    if(saved.length && !files.some(n=>n.endsWith('.part'))){
+      assert.equal(saved.length,1)
+      filename=join(downloadsDir,saved[0])
+      break
+    }
+  }
+  assert(filename,'Firefox Save All never completed')
+  const saved=inspectExport({filename})
+  assert(saved.duration>3 && saved.streams.every(s=>Math.abs(Number(s.duration)-saved.duration)<0.2))
+  console.log('Firefox Save All decoded with both tracks',saved.duration)
   // Verify the worker is still alive and check console had zero errors!
   const { realms: afterRealms } = await send('script.getRealms', {})
   assert(afterRealms.some((r) => r.origin?.endsWith('/engine.js')), 'engine.js worker crashed!')
   assert.equal(errors.length, 0, 'Console errors in Firefox: ' + errors.join('; '))
-  console.log('ALL FIREFOX 161 LIVE SMOKE CHECKS PASSED!')
+  console.log('Firefox smoke checks passed')
 } finally {
   try {
     ws?.close()

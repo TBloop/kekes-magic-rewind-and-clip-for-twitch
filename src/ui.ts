@@ -1,3 +1,4 @@
+import type { Report } from './export-control.ts'
 import {
   exceedsRamThreshold,
   formatSystemRam,
@@ -317,9 +318,15 @@ export async function settings(root: HTMLElement) {
       el('h2', undefined, 'Save clips'),
       check(
         'fastMode',
-        'Fast Mode',
+        'Fast Mode for Save All',
         p.fastMode,
-        'Copies video across compatible H.264 quality changes. Some players may stutter at switches or show extra frames at a trim. Other formats may still need conversion.',
+        'Copies compatible H.264 video. Some players may stutter or freeze after a quality change. Other formats may still need conversion.',
+      ),
+      check('fastClips', 'Fast Mode for trimmed clips', p.fastClips),
+      el(
+        'p',
+        undefined,
+        'Leave both off for wider playback support. Fast clips may show extra frames at a cut.',
       ),
       check('ffz', 'Use FFZ compressor for clips', p.ffz),
       el(
@@ -333,6 +340,13 @@ export async function settings(root: HTMLElement) {
         el('summary', undefined, 'File naming'),
         field('filename', 'Filename without .mp4'),
         el('p', undefined, 'Use {channel}, {date}, {time}, {quality}, {category} or {title}.'),
+      ),
+      el(
+        'details',
+        { id: 'export-reports' },
+        el('summary', undefined, 'Recent save details'),
+        el('p', undefined, 'Last five attempts in this session. No channel names or filenames.'),
+        el('div', { id: 'report-rows' }),
       ),
     ),
     el(
@@ -489,6 +503,50 @@ export async function settings(root: HTMLElement) {
       window.addEventListener('keydown', onKey, true)
     })
   }
+  const reports = root.querySelector<HTMLDetailsElement>('#export-reports')!
+  const rows = root.querySelector<HTMLElement>('#report-rows')!
+  reports.ontoggle = async () => {
+    if (!reports.open) return
+    const list = ((await request('reports').catch(() => [])) ?? []) as Report[]
+    rows.replaceChildren()
+    if (!list.length) rows.textContent = 'No save attempts yet.'
+    for (const entry of list) {
+      const lines = [
+        [entry.mode === 'clip' ? 'Clip' : 'Save All', entry.outcome, entry.bytes ? size(entry.bytes) : '']
+          .filter(Boolean)
+          .join(' · '),
+        [entry.route, entry.reason].filter(Boolean).join(' · '),
+        [
+          entry.sourceSeconds.toFixed(2) + 's selected',
+          entry.outputSeconds != null ? entry.outputSeconds.toFixed(2) + 's output' : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        'Video changes ' + (entry.videoChanges ?? '—') + ' · Audio changes ' + (entry.audioChanges ?? '—'),
+        [
+          entry.audio ? 'Audio ' + entry.audio : '',
+          entry.attempts + ' pass' + (entry.attempts === 1 ? '' : 'es'),
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        ...Object.entries(entry.stages).map(
+          ([stage, ms]) =>
+            stage.replace('…', '') + ' ' + (ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(2) + ' s'),
+        ),
+      ]
+      rows.append(
+        el(
+          'div',
+          { class: 'report-row' },
+          el('strong', undefined, lines[0]),
+          ...lines
+            .slice(1)
+            .filter(Boolean)
+            .map((line) => el('div', undefined, line)),
+        ),
+      )
+    }
+  }
   const saveAllWrap = root.querySelector<HTMLElement>('#save-all-wrap')!
   const saveAllBtn = root.querySelector<HTMLButtonElement>('#save-all')!
   let savingAll = false
@@ -537,7 +595,8 @@ export async function settings(root: HTMLElement) {
     }
     const dur = hms(buffered)
     saveAllBtn.disabled = savingAll || !!status.exporting
-    saveAllBtn.textContent = savingAll || status.exporting ? 'Saving All…' : 'Save All ' + dur
+    saveAllBtn.textContent =
+      status.exportStage || (savingAll || status.exporting ? 'Saving…' : 'Save All ' + dur)
     saveAllWrap.title = `Save entire ${dur} buffer from ${status.channel} to Downloads${p.keys.saveAll ? ' (' + p.keys.saveAll + ')' : ''}`
   }
   saveAllBtn.onclick = async () => {

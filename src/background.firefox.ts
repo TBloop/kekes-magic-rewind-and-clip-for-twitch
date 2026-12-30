@@ -1,5 +1,6 @@
+import { reports } from './export-control.ts'
 import { writeDownload, watchDownloads } from './download'
-import { buildExport, createWorkerBridge, runExportJob } from './export-job.ts'
+import { previewExport, clearPreview, createWorkerBridge, runExportJob } from './export-job.ts'
 import { defaults, filename, message, prefs, type ExportRequest, type Status } from './shared.ts'
 
 const streamBytes = new Map<chrome.runtime.Port, number>()
@@ -38,6 +39,7 @@ chrome.runtime.onConnect.addListener((port) => {
   }
   streamBytes.set(port, 0)
   port.onMessage.addListener((m) => {
+    if (m.type === 'cut' || m.type === 'edit' || m.type === 'window') clearPreview(bridge)
     if (m.type === 'cancel-export-job') {
       portExports.get(m.id)?.abort()
       portExports.delete(m.id)
@@ -57,7 +59,7 @@ chrome.runtime.onConnect.addListener((port) => {
         )
       const work =
         m.type === 'preview-job'
-          ? buildExport(bridge, req, () => {}, controller.signal)
+          ? previewExport(bridge, req, controller.signal)
           : runExportJob(
               bridge,
               req,
@@ -86,6 +88,7 @@ chrome.runtime.onConnect.addListener((port) => {
     void chrome.runtime.lastError
     for (const c of portExports.values()) c.abort()
     portExports.clear()
+    clearPreview(bridge)
     bridge.abortAll()
     streamBytes.delete(port)
     worker.terminate()
@@ -169,11 +172,8 @@ async function handle(m: any, sender?: chrome.runtime.MessageSender): Promise<un
         .sendMessage(tabId, { op: 'action', target: selected.target, command: m.command })
         .catch(() => undefined)
     }
-    case 'export': {
-      const { meta, recorded, quality, blob, saveAs = true } = m
-      if (!(blob instanceof Blob) || !blob.size) throw Error('Empty recording. Check your browser version.')
-      return download(filename(await prefs(), meta, recorded, quality), blob, saveAs !== false)
-    }
+    case 'reports':
+      return reports()
     default:
       throw Error('Unknown replay request.')
   }

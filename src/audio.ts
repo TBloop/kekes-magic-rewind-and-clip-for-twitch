@@ -497,10 +497,7 @@ async function openAudioSlices(blobSlices: AudioBlobSlice[], signal?: AbortSigna
   }
 }
 
-// Validate upfront (<15ms) and return a live audio packet streamer that sends
-// batched encoded audio packets directly over a MessagePort to engine.js -
-// eliminating the 86 MB intermediate processed-audio MP4 Blob and letting GPU
-// video transcoding or lossless video muxing run 100% IN PARALLEL with audio!
+// Stream only the processed audio track, pacing the producer against the muxer.
 export async function prepareAudioStream(
   blobSlices: AudioBlobSlice[],
   totalDuration: number,
@@ -512,11 +509,14 @@ export async function prepareAudioStream(
   }
   signal?.throwIfAborted()
   const { inputs, tracks, preferredRate } = await openAudioSlices(blobSlices, signal)
-  if (!tracks.some((s) => s.track)) {
+  if (!tracks.length || tracks.some((s) => !s.track)) {
     for (const inp of inputs) inp.dispose()
     throw Error('Audio track unavailable')
   }
-  const audioCfg = await resolveAudioEncodeConfig(preferredRate || 48000, !!profile)
+  const audioCfg = await resolveAudioEncodeConfig(preferredRate || 48000, !!profile).catch((e) => {
+    for (const input of inputs) input.dispose()
+    throw e
+  })
   if (!audioCfg) {
     for (const inp of inputs) inp.dispose()
     throw Error('Audio encoder unavailable')
@@ -530,8 +530,7 @@ export async function prepareAudioStream(
   }
 
   const run = async (port: MessagePort, onProgress?: (progress: number) => void, runSignal?: AbortSignal) => {
-    // Bound queued audio when video is slower. Retained packets used for
-    // encoder retries are accounted for separately by the worker.
+    // Bound queued audio when video is slower. Retries use a new stream.
     let sent = 0
     let consumed = 0
     let wake: (() => void) | undefined
@@ -652,67 +651,6 @@ export async function prepareAudioStream(
   return { codec: audioCfg.codec, run, dispose }
 }
 
-// Re-encode one or more audio-only MP4 slices into a single uniform AAC/Opus Blob
-// WITHOUT FFZ compression.
-export async function normalizeAudioSlices(
-  blobSlices: AudioBlobSlice[],
-  totalDuration: number,
-  onProgress?: (progress: number) => void,
-  signal?: AbortSignal,
-) {
-  if (!blobSlices.length || !Number.isFinite(totalDuration) || totalDuration <= 0 || totalDuration > 14410)
-    throw Error('Invalid audio job.')
-  signal?.throwIfAborted()
-  const { inputs, tracks, preferredRate } = await openAudioSlices(blobSlices, signal)
-  try {
-    const audioCfg = await resolveAudioEncodeConfig(preferredRate || 48000, false)
-    if (!audioCfg) throw Error('Audio encoder unavailable')
-    const sound = new AudioSampleSource({ codec: audioCfg.codec, bitrate: audioCfg.bitrate })
-    const { output, finish } = mp4Output(false, totalDuration <= 120)
-    output.addAudioTrack(sound)
-    await output.start()
-    await renderNormalizedAudio(tracks, totalDuration, sound, audioCfg.sampleRate, onProgress, signal)
-    signal?.throwIfAborted()
-    onProgress?.(1)
-    return await finish()
-  } finally {
-    for (const inp of inputs) inp.dispose()
-  }
-}
-
-// Compress one or more audio-only MP4 Blobs with FFZ compressor settings and return
-// an audio-only MP4 Blob (used by unit tests & fallback callers).
-export async function compressAudioOnly(
-  blobOrSlices: Blob | AudioBlobSlice[],
-  profile: Compression,
-  duration: number,
-  onProgress?: (progress: number) => void,
-  signal?: AbortSignal,
-) {
-  const blobSlices: AudioBlobSlice[] = Array.isArray(blobOrSlices)
-    ? blobOrSlices
-    : [{ blob: blobOrSlices, offset: 0, duration }]
-  if (!blobSlices.length || !Number.isFinite(duration) || duration <= 0 || duration > 14410)
-    throw Error('Invalid audio job.')
-  signal?.throwIfAborted()
-  const { inputs, tracks, preferredRate } = await openAudioSlices(blobSlices, signal)
-  try {
-    if (!tracks.some((s) => s.track)) throw Error('Audio track unavailable')
-    const audioCfg = await resolveFfzAudioConfig(preferredRate || 48000)
-    if (!audioCfg) throw Error('Audio encoder unavailable')
-    const sound = new AudioSampleSource({ codec: audioCfg.codec, bitrate: audioCfg.bitrate })
-    const { output, finish } = mp4Output(false, duration <= 120)
-    output.addAudioTrack(sound)
-    await output.start()
-    await renderCompressedAudio(tracks, profile, duration, sound, audioCfg.sampleRate, onProgress, signal)
-    signal?.throwIfAborted()
-    onProgress?.(1)
-    return await finish()
-  } finally {
-    for (const inp of inputs) inp.dispose()
-  }
-}
-
 // Process the selected MP4 locally, never the tab's mixed sound. Offline audio
 // works even while the original Twitch player is muted under a preview.
 export async function compress(
@@ -720,8 +658,10 @@ export async function compress(
   profile: Compression,
   duration: number,
   onProgress?: (progress: number) => void,
-  signal?: AbortSignal,
+  parent?: AbortSignal,
 ) {
+  const pass = new AbortController()
+  const signal = parent ? AbortSignal.any([parent, pass.signal]) : pass.signal
   if (!(blob instanceof Blob) || !Number.isFinite(duration) || duration <= 0 || duration > 14410)
     throw Error('Invalid audio job.')
   signal?.throwIfAborted()
@@ -790,8 +730,14 @@ export async function compress(
         notifyVideo()
       }
     }
+    const tasks = [copyVideo(), runAudio()]
     try {
-      await Promise.all([copyVideo(), runAudio()])
+      await Promise.all(tasks)
+    } catch (e) {
+      pass.abort()
+      await output.cancel().catch(() => {})
+      await Promise.allSettled(tasks)
+      throw e
     } finally {
       signal?.removeEventListener('abort', onAbort)
     }

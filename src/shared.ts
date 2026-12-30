@@ -15,6 +15,7 @@ export const defaults = {
   kbps: 6000,
   ffz: true,
   fastMode: false,
+  fastClips: false,
   step: 5,
   auto: 'all',
   channels: '',
@@ -51,6 +52,7 @@ export type Status = Stats & {
   editing: boolean
   target?: string
   exporting?: boolean
+  exportStage?: string
 }
 export type Meta = { channel: string; title: string; category: string }
 export type Compression = {
@@ -116,7 +118,10 @@ export const seekSteps = [5, 10, 15, 30, 60, 120, 180, 300, 600, 1200, 1800] as 
 export const stepLabel = (s: number) => (s < 60 ? s + ' sec' : s / 60 + ' min')
 export const seekStep = (value: number) => {
   if (!Number.isFinite(value) || value <= 0) return defaults.step
-  return seekSteps.reduce((best, n) => (Math.abs(n - value) < Math.abs(best - value) ? n : best), defaults.step)
+  return seekSteps.reduce(
+    (best, n) => (Math.abs(n - value) < Math.abs(best - value) ? n : best),
+    defaults.step,
+  )
 }
 export const duration = (s: number) =>
   s < 60

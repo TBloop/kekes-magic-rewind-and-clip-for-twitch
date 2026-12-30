@@ -23,9 +23,9 @@ test('a missing batch cannot produce a successful audio track', async () => {
   }
 })
 
-test('audio credit is granted once, even after an encoder retry', { timeout: 3000 }, async () => {
+test('audio credit is granted once and consumed packets are released', { timeout: 3000 }, async () => {
   const { port1, port2 } = new MessageChannel()
-  const reader = new AudioStreamReader(port1, true)
+  const reader = new AudioStreamReader(port1)
   try {
     const acks = []
     const acknowledged = new Promise((resolve) => {
@@ -43,7 +43,7 @@ test('audio credit is granted once, even after an encoder retry', { timeout: 300
     port2.postMessage({ type: 'end', count: STREAM_BATCH_PACKETS })
     let total = 0
     for await (const _ of reader.packets()) total++
-    assert.equal(total, STREAM_BATCH_PACKETS)
+    assert.equal(total, 0)
     assert.deepEqual(acks, [STREAM_BATCH_PACKETS])
   } finally {
     reader.close()
@@ -92,4 +92,142 @@ test('late download IDs are canceled but a completed file still counts as saved'
   chrome.downloads.cancel = async () => {}
   chrome.downloads.search = async () => [{ state: 'complete' }]
   assert.equal(await writeDownload('two.mp4', 'blob:two', false, late.signal), 43)
+})
+
+import { WorkQueue, reports } from '../src/export-control.ts'
+import { runExportJob, previewExport, clearPreview } from '../src/export-job.ts'
+
+test('conversion queue skips canceled requests and preserves order', async () => {
+  const queue = new WorkQueue()
+  const hold = new AbortController(),
+    abort = new AbortController()
+  let queued = 0
+  const wait = () => queued++
+  const release = await queue.acquire(hold.signal, wait)
+  const canceled = queue.acquire(abort.signal, wait)
+  const next = queue.acquire(hold.signal, wait)
+  assert.equal(queued, 2)
+  abort.abort()
+  await assert.rejects(canceled, /canceled/)
+  release()
+  release()
+  ;(await next)()
+})
+
+function fakeBridge(reencode = true) {
+  const calls = []
+  return {
+    calls,
+    async prepareExport() {
+      calls.push('prepare')
+      return {
+        kind: 'audio-only',
+        jobId: 1,
+        audioSlices: [],
+        needsNormalize: false,
+        reencode,
+        meta: {
+          start: 0,
+          end: 5,
+          sourceEnd: 5,
+          quality: '360p',
+          audio: false,
+          gaps: 0,
+          segCount: reencode ? 2 : 1,
+          audioChanges: 0,
+        },
+      }
+    },
+    async finishAudioExport() {
+      calls.push('finish')
+      return new Blob(['media'])
+    },
+    releaseExport() {
+      calls.push('release')
+    },
+  }
+}
+const req = { mode: 'all', from: 0, to: 5, fastMode: false, alignStart: true }
+const run = (bridge, signal, deliver = async () => 1) => runExportJob(bridge, req, deliver, () => {}, signal)
+
+test('a queued conversion releases its snapshot on cancel and a copy bypasses it', async () => {
+  const first = fakeBridge(),
+    second = fakeBridge(),
+    third = fakeBridge(false)
+  const a = new AbortController(),
+    b = new AbortController()
+  let finish
+  first.finishAudioExport = () =>
+    new Promise((resolve) => {
+      finish = () => resolve(new Blob(['data']))
+    })
+  const active = run(first, a.signal)
+  const pending = run(second, b.signal)
+  const copied = await run(third, a.signal)
+  assert.equal(copied.downloadId, 1)
+  assert.deepEqual(second.calls, ['prepare'])
+  b.abort()
+  await assert.rejects(pending, /canceled/)
+  assert.deepEqual(second.calls, ['prepare', 'release'])
+  finish()
+  await active
+})
+
+test('a preview is reused only for the matching fast trim and never for Normal', async () => {
+  const bridge = fakeBridge(false),
+    signal = new AbortController().signal
+  const clip = { ...req, mode: 'clip', alignStart: false, fastMode: true }
+  await previewExport(bridge, clip, signal)
+  await runExportJob(
+    bridge,
+    clip,
+    async () => 3,
+    () => {},
+    signal,
+  )
+  assert.equal(bridge.calls.length, 3)
+  assert.match(reports()[0].reason, /preview/)
+  await previewExport(bridge, clip, signal)
+  await runExportJob(
+    bridge,
+    { ...clip, fastMode: false },
+    async () => 3,
+    () => {},
+    signal,
+  )
+  assert.equal(bridge.calls.length, 9)
+  await previewExport(bridge, clip, signal)
+  clearPreview(bridge)
+  await runExportJob(
+    bridge,
+    clip,
+    async () => 3,
+    () => {},
+    signal,
+  )
+  assert.equal(bridge.calls.length, 15)
+  assert.equal(reports().length, 5)
+})
+
+test('separate streams retry once from the frozen selection, never after cancellation', async () => {
+  const { createWorkerBridge } = await import('../src/export-job.ts')
+  const controller = new AbortController(),
+    attempts = []
+  const info = await fakeBridge().prepareExport()
+  let released = 0
+  const bridge = createWorkerBridge({
+    postMessage(m) {
+      if (m.type === 'export-release') {
+        released++
+        return
+      }
+      if (m.type === 'export-prepare') return bridge.handleMessage({ id: m.id, result: info })
+      attempts.push(m.preferDefault)
+      bridge.handleMessage({ id: m.id, error: 'encoder rejected frame', retryVideo: true })
+    },
+  })
+  await assert.rejects(run(bridge, controller.signal), /encoder rejected/)
+  assert.deepEqual(attempts, [false, true])
+  assert.equal(released, 1)
+  assert.equal(reports()[0].outcome, 'Failed')
 })

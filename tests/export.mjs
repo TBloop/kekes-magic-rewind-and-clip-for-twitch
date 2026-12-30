@@ -64,6 +64,32 @@ function verify(file) {
   )
   assert.equal(pts.filter((t) => t >= 13 && t < 16).length, 180, 'Expected three full seconds at 60 fps')
   assert(Math.abs(pts.at(-1) - 22.8) < 0.15)
+  const decoded = execFileSync(
+    'ffprobe',
+    [
+      '-v',
+      'error',
+      '-select_streams',
+      'v',
+      '-show_frames',
+      '-show_entries',
+      'frame=best_effort_timestamp_time,height',
+      '-of',
+      'json',
+      file,
+    ],
+    { encoding: 'utf8', maxBuffer: 2e6 },
+  )
+  const frames = JSON.parse(decoded).frames
+  assert.equal(frames.length, pts.length)
+  assert(
+    frames.every(
+      (frame, i) =>
+        i === 0 ||
+        Number(frame.best_effort_timestamp_time) > Number(frames[i - 1].best_effort_timestamp_time),
+    ),
+  )
+  assert(frames.length >= 829 && frames.length <= 840, 'Missing frames in the mixed output: ' + frames.length)
   const pcm = execFileSync(
     'ffmpeg',
     ['-v', 'error', '-xerror', '-i', file, '-map', '0:a', '-ac', '1', '-ar', '48000', '-f', 's16le', '-'],
@@ -123,8 +149,13 @@ window.feed=async function(files){
 </script>`
 try {
   const id = await inspectExtensions(ctx, 1)
-  await ctx.route('https://www.twitch.tv/**', (r) => {
+  await ctx.route('https://*.twitch.tv/**', (r) => {
     const f = new URL(r.request().url()).pathname.slice(1)
+    if (f === 'pair')
+      return r.fulfill({
+        contentType: 'text/html',
+        body: '<iframe width=800 height=450 src="https://player.twitch.tv/?channel=first"></iframe><iframe width=800 height=450 src="https://player.twitch.tv/?channel=second"></iframe>',
+      })
     return inputs.has(f)
       ? r.fulfill({ path: inputs.get(f), contentType: 'video/mp4' })
       : r.fulfill({ body: html, contentType: 'text/html' })
@@ -146,7 +177,9 @@ try {
   for (const fast of [false, true]) {
     if (fast) {
       await menu.locator('[data-key=fastMode]').check()
-      await menu.waitForFunction(async () => (await chrome.storage.local.get('settings')).settings?.fastMode)
+      await wait(() =>
+        menu.evaluate(async () => (await chrome.storage.local.get('settings')).settings?.fastMode),
+      )
     }
     const a = await ctx.newPage()
     try {
@@ -171,11 +204,54 @@ try {
       const downloads = await exportsForTest(menu)
       assert.equal(downloads.length, n + 1)
       verify(downloads.at(-1).filename)
+      const report = await menu.evaluate(
+        async () => (await chrome.runtime.sendMessage({ to: 'background', op: 'reports' })).value[0],
+      )
+      assert.equal(report.outcome, 'Saved')
+      assert.equal(report.route, fast ? 'H.264 source switch' : 'H.264 conversion')
+      assert.equal(report.videoChanges, 2)
+      assert.equal(report.audioChanges, 2)
+      assert(!JSON.stringify(report).includes('exporttest'))
+      await menu.locator('#export-reports summary').click()
+      await menu
+        .locator('#report-rows')
+        .getByText(report.route, { exact: false })
+        .first()
+        .waitFor({ timeout: 4000 })
+      await menu.locator('#export-reports summary').click()
       console.log('Mixed video and audio passed', fast ? 'Fast' : 'Normal')
     } finally {
       await a.close()
     }
   }
+  const pair = await ctx.newPage()
+  await pair.goto('https://www.twitch.tv/pair')
+  await pair.bringToFront()
+  const frames = pair.mainFrame().childFrames()
+  assert.equal(frames.length, 2)
+  await Promise.all(frames.map((f) => f.evaluate(() => window.feed([['high', 6]]))))
+  await wait(
+    async () =>
+      (await menu.evaluate(
+        async () => (await chrome.runtime.sendMessage({ to: 'background', op: 'usage' })).value.tabs,
+      )) === 2,
+  )
+  await wait(async () => (await s())?.end > 5)
+  const before = (await exportsForTest(menu)).length
+  const outcome = await menu.evaluate(async () => {
+    const [{ id, status }] = (await chrome.runtime.sendMessage({ to: 'background', op: 'streams' })).value
+    const reply = await chrome.tabs.sendMessage(id, {
+      op: 'action',
+      command: 'saveAll',
+      target: status.target,
+    })
+    return reply?.message
+  })
+  assert.match(outcome, /Full buffer saved/)
+  await sleep(400)
+  const after = await exportsForTest(menu)
+  assert.equal(after.length, before + 1, 'A single action must never save both embeds')
+  console.log('Two embedded players produced one download')
 } finally {
   await ctx.close()
 }

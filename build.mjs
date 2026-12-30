@@ -4,13 +4,22 @@ import { join } from 'node:path'
 
 const firefox = process.argv.includes('--firefox')
 const stage = process.argv.includes('--stage')
-const output = stage ? (firefox ? '.test-data/stage-firefox' : '.test-data/stage') : firefox ? 'dist-firefox' : 'dist'
+const output = stage
+  ? firefox
+    ? '.test-data/stage-firefox'
+    : '.test-data/stage'
+  : firefox
+    ? 'dist-firefox'
+    : 'dist'
 
 await rm(output, { recursive: true, force: true })
 await mkdir(output, { recursive: true })
 await cp('public', output, {
   recursive: true,
-  filter: (src) => !(firefox && (src.endsWith('offscreen.html') || src.endsWith('manifest.json'))),
+  filter: (src) =>
+    !src.endsWith('check.html') &&
+    !src.endsWith('check.js') &&
+    !(firefox && (src.endsWith('offscreen.html') || src.endsWith('manifest.json'))),
 })
 await copyFile('README.md', output + '/README.md')
 await copyFile('PRIVACY.md', output + '/PRIVACY.md')
@@ -33,7 +42,9 @@ if (firefox) {
 }
 
 // Page scripts are standalone. The media contexts share one copy of the MP4 code.
-const entries = firefox ? ['tap', 'content', 'popup', 'media'] : ['tap', 'content', 'popup', 'background', 'media']
+const entries = firefox
+  ? ['tap', 'content', 'popup', 'media']
+  : ['tap', 'content', 'popup', 'background', 'media']
 for (const name of entries) {
   const media = name === 'media'
   await build({

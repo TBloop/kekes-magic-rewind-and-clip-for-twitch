@@ -3,13 +3,13 @@ import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { extensionsForTest, inspectExtensions } from './addons.mjs'
-import { folder, sample } from './fixture.mjs'
+import { folder, sample, html } from './fixture.mjs'
 const extensions = extensionsForTest(false)
 const ctx = await chromium.launchPersistentContext('', {
   executablePath: browserPath,
   headless: true,
   ignoreDefaultArgs: ['--disable-extensions'],
-  args: ['--load-extension=' + extensions[0]],
+  args: ['--load-extension=' + extensions[0],'--autoplay-policy=no-user-gesture-required','--mute-audio'],
 })
 ctx.setDefaultTimeout(5000)
 try {
@@ -210,7 +210,10 @@ try {
   // Clicking the ? circle should not toggle Fast Mode checkbox
   await helpTip.click()
   assert.equal(await fastMode.isChecked(), false)
+  const fastClips=page.locator('[data-key=fastClips]')
+  assert.equal(await fastClips.isChecked(),false)
   await fastMode.check()
+  assert.equal(await fastClips.isChecked(),false)
   await page.locator('[data-key=ffz]').uncheck()
   await page.reload()
   await auto.waitFor()
@@ -219,6 +222,9 @@ try {
   assert.equal(await page.locator('[data-key=ffz]').isChecked(), false)
   assert(await channels.isVisible())
   await fastMode.uncheck()
+  await fastClips.check()
+  assert.equal(await fastMode.isChecked(),false)
+  await fastClips.uncheck()
   await page.locator('[data-key=ffz]').check()
   await page.locator('details summary').filter({ hasText: 'File naming' }).click()
   const filename = page.locator('[data-key=filename]')
@@ -235,19 +241,39 @@ try {
       throw new Error('Test dialog canceled')
     }
   })
-  const canceled = await page.evaluate(async (b64) => {
-    const blob = await (await fetch('data:video/mp4;base64,' + b64)).blob()
-    const { error } = await chrome.runtime.sendMessage({
-      to: 'background',
-      op: 'export',
-      meta: { title: 'Test', channel: 'fixture', category: '' },
-      recorded: 1000000,
-      blob,
-      quality: '360p',
-    })
-    return { error, databases: await indexedDB.databases(), pending: await chrome.storage.session.getKeys() }
-  }, sample().toString('base64'))
-  assert.equal(canceled.error, 'Save canceled.')
+  // Exercise the actual clip pipeline, including the Save As request.
+  await auto.selectOption('all')
+  await page.waitForTimeout(100)
+  assert.equal(await page.evaluate(async()=> (await chrome.storage.local.get('settings')).settings.auto),'all')
+  const data=sample()
+  await ctx.route('https://www.twitch.tv/**',route=>route.request().url().endsWith('sample.mp4')
+    ? route.fulfill({body:data,contentType:'video/mp4'})
+    : route.fulfill({body:html,contentType:'text/html'}))
+  const stream=await ctx.newPage()
+  await stream.goto('https://www.twitch.tv/fixture')
+  await stream.bringToFront()
+  const untilResult=async(op,check)=>{
+    for(let i=0;i<100;i++){
+      const rows=await page.evaluate(async op=>(await chrome.runtime.sendMessage({to:'background',op})).value,op)
+      if(check(rows)) return
+      await stream.waitForTimeout(120)
+    }
+    throw Error('Timed out waiting for '+op)
+  }
+  await untilResult('streams',rows=>rows?.[0]?.status?.end>3)
+  const result=await page.evaluate(async()=>{
+    const [{id,status}]=(await chrome.runtime.sendMessage({to:'background',op:'streams'})).value
+    const action=command=>chrome.tabs.sendMessage(id,{op:'action',command,target:status.target})
+    const open=await action('clip')
+    const state=await chrome.tabs.sendMessage(id,{op:'status'})
+    const out=await action('export')
+    return {...out,open,state}
+  })
+  assert.equal(result.open.message,'')
+  assert(result.state.editing)
+  assert.equal(result.message,'Save canceled.')
+  await untilResult('reports',rows=>rows?.[0]?.outcome==='Canceled')
+  const canceled=await page.evaluate(async()=>({databases:await indexedDB.databases(),pending:await chrome.storage.session.getKeys()}))
   assert.deepEqual(canceled.databases, [])
   assert.deepEqual(canceled.pending, [])
   const requests = await worker.evaluate(() => self.exportsForTest)

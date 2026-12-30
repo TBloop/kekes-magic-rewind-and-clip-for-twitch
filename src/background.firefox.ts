@@ -1,4 +1,6 @@
-import { defaults, filename, message, prefs, type Status } from './shared.ts'
+import { writeDownload, watchDownloads } from './download'
+import { buildExport, createWorkerBridge, runExportJob } from './export-job.ts'
+import { defaults, filename, message, prefs, type ExportRequest, type Status } from './shared.ts'
 
 const streamBytes = new Map<chrome.runtime.Port, number>()
 
@@ -25,30 +27,74 @@ chrome.runtime.onConnect.addListener((port) => {
   }
   if (port.name !== 'rewind-buffer' || !port.sender?.tab) return
   const worker = new Worker(chrome.runtime.getURL('engine.js'), { type: 'module' })
-  streamBytes.set(port, 0)
-  port.onMessage.addListener((m) => {
-    worker.postMessage(m, m.data instanceof ArrayBuffer ? [m.data] : [])
-  })
-  worker.onmessage = ({ data }) => {
-    if (data.stats) streamBytes.set(port, data.stats.bytes || 0)
+  const bridge = createWorkerBridge(worker)
+  const portExports = new Map<number, AbortController>()
+  const post = (data: unknown) => {
     try {
       port.postMessage(data)
     } catch {
       /* Port already closed. */
     }
   }
-  worker.onerror = (e) => {
-    try {
-      port.postMessage({ issue: e.message || 'Buffer worker error' })
-    } catch {
-      /* Port already closed. */
+  streamBytes.set(port, 0)
+  port.onMessage.addListener((m) => {
+    if (m.type === 'cancel-export-job') {
+      portExports.get(m.id)?.abort()
+      portExports.delete(m.id)
+      return
     }
+    if (m.type === 'export-job' || m.type === 'preview-job') {
+      const id = m.id as number
+      const req = m.request as ExportRequest
+      const controller = new AbortController()
+      portExports.set(id, controller)
+      const deliver = async (blob: Blob, quality: string) =>
+        download(
+          filename(await prefs(), req.meta, req.recorded, quality),
+          blob,
+          req.saveAs !== false,
+          controller.signal,
+        )
+      const work =
+        m.type === 'preview-job'
+          ? buildExport(bridge, req, () => {}, controller.signal)
+          : runExportJob(
+              bridge,
+              req,
+              deliver,
+              (stage, progress) => {
+                if (!controller.signal.aborted) post({ id, stage, progress })
+              },
+              controller.signal,
+            )
+      work
+        .then((result) => post({ id, result }))
+        .catch((e) => post({ id, error: message(e) }))
+        .finally(() => {
+          if (portExports.get(id) === controller) portExports.delete(id)
+        })
+      return
+    }
+    worker.postMessage(m, m.data instanceof ArrayBuffer ? [m.data] : [])
+  })
+  worker.onmessage = ({ data }) => {
+    if (bridge.handleMessage(data)) return
+    if (data.stats) streamBytes.set(port, data.stats.bytes || 0)
+    post(data)
   }
-  port.onDisconnect.addListener(() => {
+  const shutdown = () => {
     void chrome.runtime.lastError
+    for (const c of portExports.values()) c.abort()
+    portExports.clear()
+    bridge.abortAll()
     streamBytes.delete(port)
     worker.terminate()
-  })
+  }
+  worker.onerror = worker.onmessageerror = () => {
+    shutdown()
+    port.disconnect()
+  }
+  port.onDisconnect.addListener(shutdown)
 })
 
 const urls = new Map<string, number>()
@@ -57,43 +103,19 @@ function revoke(url: string) {
   if (urls.delete(url)) URL.revokeObjectURL(url)
 }
 
-// Only an in-flight download needs a URL. Keep no saved clips or download history.
-const pending = new Map<number, (state: string) => void>()
-function settle(id: number, state: string) {
-  const resolve = pending.get(id)
-  if (resolve) resolve(state)
-}
-chrome.downloads.onChanged.addListener(({ id, state }) => {
-  if (state?.current === 'complete' || state?.current === 'interrupted') settle(id, state.current)
-})
-chrome.downloads.onErased.addListener((id) => settle(id, 'interrupted'))
-
-async function download(name: string, blob: Blob, saveAs = true) {
+watchDownloads()
+async function download(name: string, blob: Blob, saveAs = true, signal?: AbortSignal) {
   const url = URL.createObjectURL(blob)
   urls.set(
     url,
     window.setTimeout(() => revoke(url), 60 * 60 * 1000),
   )
-  let id: number | undefined
+  const cancel = () => revoke(url)
+  signal?.addEventListener('abort', cancel)
   try {
-    const downloadId = await chrome.downloads.download({
-      url,
-      filename: name,
-      conflictAction: 'uniquify',
-      saveAs,
-    })
-    id = downloadId
-    const done = new Promise<string>((resolve) => pending.set(downloadId, resolve))
-    // An export can finish before downloads.download returns its ID.
-    const [item] = await chrome.downloads.search({ id })
-    const state = item?.state === 'in_progress' ? await done : item?.state
-    if (state !== 'complete') throw Error('Save interrupted. Try again.')
-    return id
-  } catch (e) {
-    if (/cancel(l)?ed/i.test(message(e))) throw Error('Save canceled.')
-    throw e
+    return await writeDownload(name, url, saveAs, signal)
   } finally {
-    if (id !== undefined) pending.delete(id)
+    signal?.removeEventListener('abort', cancel)
     revoke(url)
   }
 }
@@ -114,8 +136,6 @@ async function listStreams() {
   return targets.filter((t) => !!t).sort((a, b) => b.access - a.access)
 }
 
-const compatibleJobs = new Map<string, AbortController>()
-
 async function handle(m: any, sender?: chrome.runtime.MessageSender): Promise<unknown> {
   switch (m.op) {
     case 'prepare':
@@ -131,12 +151,6 @@ async function handle(m: any, sender?: chrome.runtime.MessageSender): Promise<un
     }
     case 'streams':
       return listStreams()
-    case 'compress': {
-      const { compress } = await import('./audio')
-      const blob = await compress(m.blob, m.profile, m.duration)
-      if (!blob?.size) throw Error('Audio processing unavailable')
-      return blob
-    }
     case 'folder': {
       const [item] = await chrome.downloads.search({ id: m.id })
       if (!item?.exists || item.state !== 'complete' || item.byExtensionId !== chrome.runtime.id)
@@ -144,28 +158,16 @@ async function handle(m: any, sender?: chrome.runtime.MessageSender): Promise<un
       chrome.downloads.show(item.id)
       return
     }
-    case 'compatible': {
-      const controller = new AbortController()
-      if (typeof m.jobId === 'string' && m.jobId) compatibleJobs.set(m.jobId, controller)
+    case 'relay-action': {
       const tabId = sender?.tab?.id
-      const report = (progress: number) => {
-        if (tabId != null && !controller.signal.aborted)
-          void chrome.tabs.sendMessage(tabId, { op: 'export-progress', progress }).catch(() => {})
-      }
-      try {
-        const { compatible } = await import('./transcode')
-        const result = await compatible(m.segments, report, controller.signal)
-        if (!result?.blob) throw Error('Compatible export unavailable')
-        return result
-      } finally {
-        if (typeof m.jobId === 'string' && compatibleJobs.get(m.jobId) === controller)
-          compatibleJobs.delete(m.jobId)
-      }
-    }
-    case 'cancel-compatible': {
-      compatibleJobs.get(m.jobId)?.abort()
-      compatibleJobs.delete(m.jobId)
-      return true
+      if (tabId == null) return
+      const selected: Status | undefined = await chrome.tabs
+        .sendMessage(tabId, { op: 'status' })
+        .catch(() => undefined)
+      if (!selected?.target) return
+      return chrome.tabs
+        .sendMessage(tabId, { op: 'action', target: selected.target, command: m.command })
+        .catch(() => undefined)
     }
     case 'export': {
       const { meta, recorded, quality, blob, saveAs = true } = m

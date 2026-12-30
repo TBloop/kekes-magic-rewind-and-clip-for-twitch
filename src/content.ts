@@ -140,7 +140,13 @@ shadow.replaceChildren(
           icon('down'),
         ),
       ),
-      el('div', { class: 'stepper' }, btn('back', 'Rewind'), btn('play', 'Play or pause', 'pause'), btn('forward', 'Forward')),
+      el(
+        'div',
+        { class: 'stepper' },
+        btn('back', 'Rewind'),
+        btn('play', 'Play or pause', 'pause'),
+        btn('forward', 'Forward'),
+      ),
       el(
         'div',
         { class: 'position' },
@@ -185,7 +191,16 @@ shadow.replaceChildren(
       el(
         'div',
         { class: 'timeline' },
-        el('button', { class: 'pan older', 'aria-label': 'Show earlier video', title: 'Show earlier video', hidden: true }, icon('down')),
+        el(
+          'button',
+          {
+            class: 'pan older',
+            'aria-label': 'Show earlier video',
+            title: 'Show earlier video',
+            hidden: true,
+          },
+          icon('down'),
+        ),
         el(
           'div',
           { class: 'track', 'aria-label': 'Clip timeline' },
@@ -194,20 +209,49 @@ shadow.replaceChildren(
           el(
             'div',
             { class: 'selection', 'data-handle': 'move', title: 'Drag to move the clip, click to seek' },
-            el('button', { class: 'grip left', 'data-handle': 'from', role: 'slider', 'aria-label': 'Clip start', title: 'Drag clip start' }),
-            el('button', { class: 'grip right', 'data-handle': 'to', role: 'slider', 'aria-label': 'Clip end', title: 'Drag clip end' }),
+            el('button', {
+              class: 'grip left',
+              'data-handle': 'from',
+              role: 'slider',
+              'aria-label': 'Clip start',
+              title: 'Drag clip start',
+            }),
+            el('button', {
+              class: 'grip right',
+              'data-handle': 'to',
+              role: 'slider',
+              'aria-label': 'Clip end',
+              title: 'Drag clip end',
+            }),
           ),
           el('div', { class: 'marker' }),
-          el('div', { class: 'needle' }, el('span', { role: 'slider', 'aria-label': 'Playback position', tabindex: 0, 'data-handle': 'seek' })),
+          el(
+            'div',
+            { class: 'needle' },
+            el('span', {
+              role: 'slider',
+              'aria-label': 'Playback position',
+              tabindex: 0,
+              'data-handle': 'seek',
+            }),
+          ),
           el('output', { hidden: true }),
         ),
-        el('button', { class: 'pan newer', 'aria-label': 'Show newer video', title: 'Show newer video', hidden: true }, icon('down')),
+        el(
+          'button',
+          { class: 'pan newer', 'aria-label': 'Show newer video', title: 'Show newer video', hidden: true },
+          icon('down'),
+        ),
       ),
       el(
         'div',
         { class: 'foot' },
         el('div', { class: 'times' }, el('span', { id: 'point' }), el('span', { id: 'span' })),
-        el('button', { type: 'button', 'data-cmd': 'moveHere', class: 'move-here', hidden: true }, 'Move clip selector here'),
+        el(
+          'button',
+          { type: 'button', 'data-cmd': 'moveHere', class: 'move-here', hidden: true },
+          'Move clip selector here',
+        ),
         el(
           'div',
           { class: 'finish' },
@@ -216,13 +260,70 @@ shadow.replaceChildren(
         ),
       ),
     ),
-    el('div', { class: 'resize-edge', 'data-edge': 'n', 'aria-label': 'Resize top edge', title: 'Drag to resize · Double-click to reset size' }),
-    el('div', { class: 'resize-edge', 'data-edge': 's', 'aria-label': 'Resize bottom edge', title: 'Drag to resize · Double-click to reset size' }),
-    el('div', { class: 'resize-edge', 'data-edge': 'e', 'aria-label': 'Resize right edge', title: 'Drag to resize · Double-click to reset size' }),
-    el('div', { class: 'resize-edge', 'data-edge': 'w', 'aria-label': 'Resize left edge', title: 'Drag to resize · Double-click to reset size' }),
-    el('div', { class: 'resize-edge', 'data-edge': 'nw', 'aria-label': 'Resize top-left corner', title: 'Drag to resize · Double-click to reset size' }),
-    el('div', { class: 'resize-edge', 'data-edge': 'ne', 'aria-label': 'Resize top-right corner', title: 'Drag to resize · Double-click to reset size' }),
-    el('div', { class: 'resize-edge', 'data-edge': 'sw', 'aria-label': 'Resize bottom-left corner', title: 'Drag to resize · Double-click to reset size' }),
+    el(
+      'div',
+      { class: 'save-bar', hidden: true },
+      el(
+        'div',
+        { class: 'save-bar-head' },
+        el('span', { class: 'save-label' }, 'Saving…'),
+        el('span', { class: 'save-pct' }),
+        el('button', { type: 'button', class: 'save-cancel', 'data-cmd': 'cancelSave' }, 'Cancel'),
+      ),
+      el(
+        'div',
+        {
+          class: 'save-progress indeterminate',
+          role: 'progressbar',
+          'aria-valuemin': 0,
+          'aria-valuemax': 100,
+          'aria-label': 'Saving progress',
+        },
+        el('div', { class: 'save-progress-fill' }),
+      ),
+    ),
+    el('div', {
+      class: 'resize-edge',
+      'data-edge': 'n',
+      'aria-label': 'Resize top edge',
+      title: 'Drag to resize · Double-click to reset size',
+    }),
+    el('div', {
+      class: 'resize-edge',
+      'data-edge': 's',
+      'aria-label': 'Resize bottom edge',
+      title: 'Drag to resize · Double-click to reset size',
+    }),
+    el('div', {
+      class: 'resize-edge',
+      'data-edge': 'e',
+      'aria-label': 'Resize right edge',
+      title: 'Drag to resize · Double-click to reset size',
+    }),
+    el('div', {
+      class: 'resize-edge',
+      'data-edge': 'w',
+      'aria-label': 'Resize left edge',
+      title: 'Drag to resize · Double-click to reset size',
+    }),
+    el('div', {
+      class: 'resize-edge',
+      'data-edge': 'nw',
+      'aria-label': 'Resize top-left corner',
+      title: 'Drag to resize · Double-click to reset size',
+    }),
+    el('div', {
+      class: 'resize-edge',
+      'data-edge': 'ne',
+      'aria-label': 'Resize top-right corner',
+      title: 'Drag to resize · Double-click to reset size',
+    }),
+    el('div', {
+      class: 'resize-edge',
+      'data-edge': 'sw',
+      'aria-label': 'Resize bottom-left corner',
+      title: 'Drag to resize · Double-click to reset size',
+    }),
     el(
       'div',
       {
@@ -249,11 +350,40 @@ shadow.replaceChildren(
     ),
   ),
   el('div', { class: 'toast', role: 'status', hidden: true }),
+  el(
+    'div',
+    {
+      class: 'confirm-backdrop',
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-labelledby': 'cancel-save-title',
+      hidden: true,
+    },
+    el(
+      'div',
+      { class: 'confirm-card' },
+      el('h3', { id: 'cancel-save-title' }, 'Cancel saving?'),
+      el('p', undefined, 'Are you sure you wish to cancel? All saving progress will be lost.'),
+      el(
+        'div',
+        { class: 'confirm-actions' },
+        el('button', { type: 'button', class: 'keep-btn', 'data-cmd': 'dismissCancelSave' }, 'Keep saving'),
+        el('button', { type: 'button', class: 'danger-btn', 'data-cmd': 'confirmCancelSave' }, 'Yes, cancel'),
+      ),
+    ),
+  ),
 )
 const get = <T extends HTMLElement = HTMLElement>(s: string) => shadow.querySelector<T>(s)!
 const dock = get('.dock'),
   toast = get('.toast'),
   editor = get('.editor'),
+  saveBar = get('.save-bar'),
+  saveLabel = get('.save-label'),
+  savePct = get('.save-pct'),
+  saveProgressEl = get('.save-progress'),
+  saveProgressFill = get('.save-progress-fill'),
+  confirmBackdrop = get('.confirm-backdrop'),
+  keepSavingBtn = get<HTMLButtonElement>('.keep-btn'),
   scrubTrack = get('.scrub-track'),
   scrubFill = get('.scrub-fill'),
   scrubClip = get('.scrub-clip'),
@@ -384,6 +514,13 @@ function dockBounds() {
 }
 function applyDockGeometry() {
   if (dock.hidden) return
+  if (exporting) {
+    dock.style.width = ''
+    dock.style.left = ''
+    dock.style.top = ''
+    dock.style.bottom = ''
+    return
+  }
   const hostRect = host.getBoundingClientRect()
   if (hostRect.width <= 0) return
   if (dockSize?.w !== undefined) {
@@ -421,8 +558,12 @@ let toastTimer = 0,
   frame = 0,
   exporting = false,
   exportMode: '' | 'clip' | 'all' = '',
+  exportStage = '',
   exportProgress = 0,
-  activeExportId = ''
+  activeExportId = '',
+  exportAbort: AbortController | undefined,
+  confirmCancelOpen = false,
+  restoreDockAfterSaveAll = false
 let lastChannel = '',
   switchSrc = '',
   lastSourceCheck = 0
@@ -495,10 +636,22 @@ let switching = false
 // Keep the current video playing through edits. The replacement MP4 only
 // takes over at the new out point, or when the old file runs out of frames.
 async function checkBoundary() {
-  if (!selection || !nextLoop || switching || player.paused || drag?.moved) return
+  if (!selection || switching || player.paused || drag?.moved) return
   const pos = player.position ?? capture.edge()
   const ended = player.video?.ended
   if (pos < selection.to && !ended) return
+  if (!nextLoop) {
+    if (selection.to - selection.from <= 120) return
+    switching = true
+    try {
+      await player.seek(selection.from, false)
+    } catch (e) {
+      notice(message(e))
+    } finally {
+      switching = false
+    }
+    return
+  }
   const data = nextLoop
   const id = previewId
   switching = true
@@ -524,6 +677,7 @@ async function checkBoundary() {
   }
 }
 function stopPreviewRequest() {
+  rendered.clear()
   clearInterval(boundaryTimer)
   nextLoop = undefined
   player.cancelPendingLoop()
@@ -541,24 +695,18 @@ async function playRange() {
       const id = previewId
       const { from, to }: Selection = selection
       try {
-        const cut = capture.stats.qualityChanges?.find((t) => t > from + 0.04 && t < to - 0.04)
-        let data: Result
-        if (cut !== undefined) {
-          const segs = await capture.renderSegments(from, to)
+        // Avoid pre-rendering multi-minute/multi-GB loop preview MP4s in the background;
+        // rolling MSE playback handles long selections immediately without blocking Save.
+        if (to - from > 120) {
+          const pos = player.position ?? capture.edge()
+          const target = pos >= from && pos < to - 0.1 ? pos : from
+          if (!player.video || pos < from || pos >= to - 0.1) await player.seek(target, player.paused)
           if (id !== previewId || selection?.from !== from || selection?.to !== to) continue
-          const compat: { blob: Blob; encoded: boolean } = await request('compatible', {
-            segments: segs.map((s) => ({ blob: s.blob, duration: s.end - s.start })),
-          })
-          data = {
-            ...segs[0],
-            blob: compat.blob,
-            end: segs.at(-1)!.end,
-            audio: segs.some((s) => s.audio),
-            gaps: segs.reduce((sum, s) => sum + s.gaps, 0),
-          }
-        } else {
-          data = await rendered.get(capture, { from, to })
+          clearInterval(boundaryTimer)
+          boundaryTimer = window.setInterval(checkBoundary, 60)
+          continue
         }
+        const data = await rendered.get(capture, { from, to })
         if (id !== previewId || selection?.from !== from || selection?.to !== to) continue
         toast.hidden = true
         if (data.audioWarning) notice(data.audioWarning)
@@ -599,19 +747,30 @@ function openEditor() {
   ensureAnimating()
   loopRange()
 }
-function cancelActiveExport() {
-  if (!exporting || !activeExportId) return
-  void request('cancel-compatible', { jobId: activeExportId }).catch(() => {})
+function cancelActiveExport(notifyUser = false) {
+  if (!exporting && !activeExportId) return
+  const finalizing = exportStage === 'Finalizing…'
+  const prevMode = exportMode
+  const controller = exportAbort
   activeExportId = ''
+  exportAbort = undefined
   exporting = false
   exportMode = ''
+  exportStage = ''
   exportProgress = 0
+  confirmCancelOpen = false
+  controller?.abort()
+  if (prevMode === 'all' && !restoreDockAfterSaveAll) dockOpen = false
+  restoreDockAfterSaveAll = false
+  if (notifyUser) {
+    paint()
+    notice(finalizing ? 'Cancellation requested' : 'Save canceled', '', undefined, true, 3000)
+  }
 }
 function closeEditor() {
   if (!selection) return
   if (exportMode === 'clip') cancelActiveExport()
   stopPreviewRequest()
-  rendered.clear()
   wanted = undefined
   drag = selection = undefined
   capture.holdForClip()
@@ -642,70 +801,70 @@ async function saveClip() {
     category: textAt('[data-a-target="stream-game-link"],[data-a-target="stream-game-name"]'),
   }
   const recorded = Date.now() - Math.max(0, s.end - to) * 1000
+  const fastMode = !!capture.p.fastMode
+  const profile = capture.p.ffz ? ffz(capture.video) : undefined
   const jobId = crypto.randomUUID()
+  const controller = new AbortController()
   activeExportId = jobId
+  exportAbort = controller
   exporting = true
   exportMode = 'clip'
+  exportStage = fastMode ? 'Saving…' : 'Preparing…'
   exportProgress = 0
+  confirmCancelOpen = false
+  stopPreviewRequest()
+  player.live()
   paint()
   try {
-    const segs = await capture.renderSegments(from, to)
-    if (selection !== selected || activeExportId !== jobId) return
-    const result: Result =
-      segs.length === 1
-        ? await rendered.get(capture, { from, to })
-        : {
-            ...segs[0],
-            end: segs.at(-1)!.end,
-            audio: segs.some((s) => s.audio),
-            gaps: segs.reduce((sum, s) => sum + s.gaps, 0),
-          }
-    if (selection !== selected || activeExportId !== jobId) return
-    let outBlob = result.blob
-    let reencoded = false
-    try {
-      const payload =
-        segs.length === 1
-          ? { segments: [{ blob: result.blob, duration: result.end - result.start }], jobId }
-          : { segments: segs.map((s) => ({ blob: s.blob, duration: s.end - s.start })), jobId }
-      const compat: { blob: Blob; encoded: boolean } = await request('compatible', payload)
-      if (selection !== selected || activeExportId !== jobId) return
-      if (compat.blob?.size) {
-        outBlob = compat.blob
-        reencoded = compat.encoded
-      }
-    } catch (e) {
-      if (selection !== selected || activeExportId !== jobId) return
-      if (segs.length > 1) {
-        const cuts = (s.qualityChanges ?? [])
-          .filter((t) => t > from + 0.04 && t < to - 0.04)
-          .map((t) => stamp(t - view.origin))
-        const where = cuts.length ? ` (at ${cuts.join(', ')})` : ''
-        throw Error(`Could not stitch clips across quality change${where}: ${message(e)}`)
-      }
-      // Fall back to the lossless remuxed clip if compatible encoding is unavailable.
+    const summary = await capture.exportMedia(
+      {
+        from,
+        to,
+        alignStart: false,
+        fastMode,
+        mode: 'clip',
+        profile,
+        meta,
+        recorded,
+        saveAs: true,
+        origin: view.origin,
+      },
+      (stage, progress) => {
+        if (activeExportId === jobId) {
+          if (stage) exportStage = stage
+          exportProgress = progress
+          paint()
+        }
+      },
+      controller.signal,
+    )
+    if (selection !== selected || activeExportId !== jobId) {
+      if (s.channel === capture.channel) notice('Download already completed', '', summary.downloadId, true)
+      return
     }
-    if (selection !== selected || activeExportId !== jobId) return
-    const downloadId: number = await request('export', {
-      meta,
-      recorded,
-      quality: result.quality,
-      blob: outBlob,
-    })
     if (selection === selected) {
       closeDock()
     }
     notice(
       'Clip saved',
-      `${meta.channel} · ${stamp(result.end - result.start)} · ${result.quality} · ${size(outBlob.size)}${result.audio ? '' : ' · No audio'}${result.gaps ? ' · Gap skipped' : ''}${result.processed ? ' · FFZ audio' : result.audioWarning ? ' · ' + result.audioWarning : ''}${reencoded ? '' : ' · Source copy'}`,
-      downloadId,
+      `${meta.channel} · ${stamp(summary.end - summary.start)} · ${summary.quality} · ${size(summary.size)}${summary.audio ? '' : ' · No audio'}${summary.gaps ? ' · Gap skipped' : ''}${summary.processed ? ' · FFZ audio' : summary.audioWarning ? ' · ' + summary.audioWarning : ''}${summary.reencoded ? '' : fastMode ? ' · Fast mode' : ' · Source copy'}`,
+      summary.downloadId,
     )
+  } catch (e) {
+    if (activeExportId !== jobId) {
+      if (s.channel === capture.channel && !exporting) notice(message(e))
+      return
+    }
+    throw e
   } finally {
     if (activeExportId === jobId) {
       activeExportId = ''
+      exportAbort = undefined
       exporting = false
       exportMode = ''
+      exportStage = ''
       exportProgress = 0
+      confirmCancelOpen = false
       paint()
     }
   }
@@ -721,91 +880,79 @@ async function saveAllBuffer() {
     category: textAt('[data-a-target="stream-game-link"],[data-a-target="stream-game-name"]'),
   }
   const recorded = Date.now()
+  const profile = capture.p.ffz ? ffz(capture.video) : undefined
+  restoreDockAfterSaveAll = dockOpen || !!selection || !!player.video
   const jobId = crypto.randomUUID()
+  const controller = new AbortController()
   activeExportId = jobId
+  exportAbort = controller
   exporting = true
   exportMode = 'all'
+  exportStage = 'Saving all…'
   exportProgress = 0
+  confirmCancelOpen = false
+  stopPreviewRequest()
+  player.live()
   paint()
   try {
-    const segs = await capture.renderSegments(s.start, s.end, true)
-    if (activeExportId !== jobId) return
-    const result = {
-      start: segs[0].start,
-      end: segs.at(-1)!.end,
-      quality: segs.at(-1)!.quality,
-      audio: segs.some((seg) => seg.audio),
-      gaps: segs.reduce((sum, seg) => sum + seg.gaps, 0),
-    }
-    let outBlob = segs[0].blob
-    let reencoded = false
-    if (segs.length > 1) {
-      if (!selection) notice('Saving full buffer…', 'Stitching across quality change…')
-      try {
-        const compat: { blob: Blob; encoded: boolean } = await request('compatible', {
-          segments: segs.map((seg) => ({ blob: seg.blob, duration: seg.end - seg.start })),
-          jobId,
-        })
-        if (activeExportId !== jobId) return
-        if (compat.blob?.size) {
-          outBlob = compat.blob
-          reencoded = compat.encoded
+    const summary = await capture.exportMedia(
+      {
+        from: s.start,
+        to: s.end,
+        alignStart: true,
+        fastMode: !!capture.p.fastMode,
+        mode: 'all',
+        profile,
+        meta,
+        recorded,
+        saveAs: false,
+      },
+      (stage, progress) => {
+        if (activeExportId === jobId) {
+          if (stage) exportStage = stage
+          exportProgress = progress
+          paint()
         }
-      } catch (e) {
-        if (activeExportId !== jobId) return
-        const cuts = (s.qualityChanges ?? [])
-          .filter((t) => t > result.start + 0.04 && t < result.end - 0.04)
-          .map((t) => stamp(t - result.start))
-        const where = cuts.length ? ` (at ${cuts.join(', ')})` : ''
-        throw Error(`Could not stitch full buffer across quality change${where}: ${message(e)}`)
-      }
+      },
+      controller.signal,
+    )
+    if (activeExportId !== jobId) {
+      if (s.channel === capture.channel) notice('Download already completed', '', summary.downloadId, true)
+      return 'Download already completed.'
     }
-    let processed = false
-    let audioWarning = ''
-    const profile = capture.p.ffz ? ffz(capture.video) : undefined
-    if (profile && result.audio) {
-      if (!selection) notice('Saving full buffer…', 'Applying FFZ audio compressor…')
-      try {
-        const compressed: Blob = await request('compress', {
-          profile,
-          blob: outBlob,
-          duration: result.end - result.start,
-        })
-        if (activeExportId !== jobId) return
-        if (!compressed?.size) throw Error('Empty audio export')
-        outBlob = compressed
-        processed = true
-      } catch {
-        if (activeExportId !== jobId) return
-        audioWarning = 'FFZ processing unavailable · original audio'
-      }
-    }
-    if (activeExportId !== jobId) return
-    const downloadId: number = await request('export', {
-      meta,
-      recorded,
-      quality: result.quality,
-      blob: outBlob,
-      saveAs: false,
-    })
+    if (selection) closeDock()
     notice(
       'Full buffer saved',
-      `${meta.channel} · ${hms(result.end - result.start)} · ${result.quality} · ${size(outBlob.size)}${result.audio ? '' : ' · No audio'}${result.gaps ? ' · Gap skipped' : ''}${processed ? ' · FFZ audio' : audioWarning ? ' · ' + audioWarning : ''}${reencoded ? ' · Stitched' : ' · Lossless'}`,
-      downloadId,
+      `${meta.channel} · ${hms(summary.end - summary.start)} · ${summary.quality} · ${size(summary.size)}${summary.audio ? '' : ' · No audio'}${summary.gaps ? ' · Gap skipped' : ''}${summary.processed ? ' · FFZ audio' : summary.audioWarning ? ' · ' + summary.audioWarning : ''}${summary.reencoded ? ' · Converted video' : ' · Video copied'}`,
+      summary.downloadId,
       true,
     )
+    return 'Full buffer saved to Downloads'
+  } catch (e) {
+    if (activeExportId !== jobId) {
+      if (s.channel === capture.channel && !exporting) notice(message(e))
+      return message(e)
+    }
+    throw e
   } finally {
     if (activeExportId === jobId) {
       activeExportId = ''
+      exportAbort = undefined
       exporting = false
       exportMode = ''
+      exportStage = ''
       exportProgress = 0
+      confirmCancelOpen = false
+      if (!restoreDockAfterSaveAll) dockOpen = false
+      restoreDockAfterSaveAll = false
       paint()
     }
   }
 }
 async function action(a: string) {
   try {
+    if (exporting && !['cancelSave', 'dismissCancelSave', 'confirmCancelSave'].includes(a))
+      return { message: 'A save is already in progress.' }
     const s = status()
     switch (a) {
       case 'toggle':
@@ -867,7 +1014,22 @@ async function action(a: string) {
         await saveClip()
         break
       case 'saveAll':
-        await saveAllBuffer()
+        return { message: await saveAllBuffer() }
+      case 'cancelSave':
+        if (exporting) {
+          confirmCancelOpen = true
+          paint()
+          keepSavingBtn.focus({ preventScroll: true })
+        }
+        break
+      case 'dismissCancelSave':
+        if (confirmCancelOpen) {
+          confirmCancelOpen = false
+          paint()
+        }
+        break
+      case 'confirmCancelSave':
+        cancelActiveExport(true)
         break
     }
     paint()
@@ -892,10 +1054,30 @@ async function minimizeEditor() {
   paint()
 }
 const stopEvent = (e: Event) => e.stopPropagation()
-for (const target of [dock, toast]) {
-  for (const type of ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'auxclick', 'dblclick', 'keydown', 'keyup', 'keypress'])
+for (const target of [dock, toast, confirmBackdrop]) {
+  for (const type of [
+    'mousedown',
+    'mouseup',
+    'pointerdown',
+    'pointerup',
+    'auxclick',
+    'dblclick',
+    'keydown',
+    'keyup',
+    'keypress',
+  ])
     target.addEventListener(type, stopEvent)
 }
+confirmBackdrop.addEventListener('click', (e) => {
+  e.stopPropagation()
+  if (e.target === confirmBackdrop) {
+    void action('dismissCancelSave')
+    return
+  }
+  const button = (e.target as HTMLElement).closest('button')
+  const a = button?.dataset.cmd
+  if (a) void action(a)
+})
 dock.addEventListener('click', (e) => {
   e.stopPropagation()
   const button = (e.target as HTMLElement).closest('button')
@@ -906,9 +1088,9 @@ dock.addEventListener('click', (e) => {
   }
 })
 const noDragSelector =
-  'button,select,input,label,option,.scrub-track,.track,.resize-edge,.times,.scrub-edge,#elapsed'
+  'button,select,input,label,option,.scrub-track,.track,.resize-edge,.times,.scrub-edge,#elapsed,.save-bar'
 dock.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0) return
+  if (e.button !== 0 || exporting) return
   if ((e.target as Element | null)?.closest(noDragSelector)) return
   e.preventDefault()
   e.stopPropagation()
@@ -1036,7 +1218,9 @@ for (const edgeEl of resizeEdges) {
         const availH = hasS
           ? Math.max(minTrackH, visibleH - resizeDrag.baseTop - dockPad - chromeH)
           : Math.max(minTrackH, resizeDrag.baseBottom - dockPad - chromeH)
-        const nextH = Math.round(bound(resizeDrag.baseTrackH + deltaH, minTrackH, Math.min(maxTrackH, availH)))
+        const nextH = Math.round(
+          bound(resizeDrag.baseTrackH + deltaH, minTrackH, Math.min(maxTrackH, availH)),
+        )
         nextSize.h = nextH
         dock.style.setProperty('--track-h', nextH + 'px')
       } else {
@@ -1225,9 +1409,12 @@ function paint() {
   if (!mounted) return
   const s = status(),
     editing = !!selection,
-    open = dockOpen || editing || s.replay
+    open = dockOpen || editing || s.replay || exporting
   dock.hidden = !open
   dock.classList.toggle('editing', editing)
+  dock.classList.toggle('exporting', exporting)
+  saveBar.hidden = !exporting
+  confirmBackdrop.hidden = !exporting || !confirmCancelOpen
   if (open || !capture.p.controls) clipButton.place()
   else clipButton.place(mounted)
   clipButton.button.disabled = s.end - s.start < minLength
@@ -1238,6 +1425,25 @@ function paint() {
     return
   }
   syncBounds()
+  if (exporting) {
+    stopAnimating()
+    const label = exportStage || 'Saving…'
+    if (saveLabel.textContent !== label) saveLabel.textContent = label
+    if (exportProgress > 0) {
+      const pct = Math.round(bound(exportProgress, 0, 1) * 100)
+      const pctText = pct + '%'
+      if (savePct.textContent !== pctText) savePct.textContent = pctText
+      saveProgressEl.classList.remove('indeterminate')
+      saveProgressFill.style.width = pctText
+      saveProgressEl.setAttribute('aria-valuenow', String(pct))
+    } else {
+      if (savePct.textContent !== '') savePct.textContent = ''
+      saveProgressEl.classList.add('indeterminate')
+      saveProgressFill.style.width = ''
+      saveProgressEl.removeAttribute('aria-valuenow')
+    }
+    return
+  }
   const isLive = !s.replay
   cmd('back').title = 'Back ' + stepLabel(capture.p.step)
   cmd('forward').title = 'Forward ' + stepLabel(capture.p.step)
@@ -1321,7 +1527,10 @@ function drawScrubber(s = status()) {
   if (elapsedTime.textContent !== elapsed) elapsedTime.textContent = elapsed
   const val = (ratio * total).toFixed(1)
   const max = total.toFixed(1)
-  if (scrubTrack.getAttribute('aria-valuetext') !== elapsed || scrubTrack.getAttribute('aria-valuemax') !== max) {
+  if (
+    scrubTrack.getAttribute('aria-valuetext') !== elapsed ||
+    scrubTrack.getAttribute('aria-valuemax') !== max
+  ) {
     scrubTrack.setAttribute('aria-valuemin', '0')
     scrubTrack.setAttribute('aria-valuemax', max)
     scrubTrack.setAttribute('aria-valuenow', val)
@@ -1337,7 +1546,7 @@ function drawScrubber(s = status()) {
 }
 function animate(now = performance.now()) {
   frame = 0
-  if (!selection && (!player.video || dock.hidden)) return
+  if (exporting || (!selection && (!player.video || dock.hidden))) return
   const interval = selection ? 1000 / 30 : 1000 / 15
   if (now - lastDraw >= interval) {
     const s = status()
@@ -1390,7 +1599,13 @@ function draw() {
   needle.style.left = percent(pos)
   marker.hidden = !within(clip.marker)
   marker.style.left = percent(clip.marker)
-  const point = clip.marker < start ? 'Clip point expired' : 'Clip point ' + stamp(clip.marker - origin)
+  const remaining = capture.p.window + 120 - (end - clip.from)
+  const point =
+    !expired && remaining <= 30
+      ? 'Range expires in ' + Math.max(0, Math.ceil(remaining)) + 's'
+      : clip.marker < start
+        ? 'Clip point expired'
+        : 'Clip point ' + stamp(clip.marker - origin)
   const times = expired
     ? 'Range expired · move to adjust'
     : stamp(clip.from - origin) + ' – ' + stamp(clip.to - origin)
@@ -1408,11 +1623,7 @@ function draw() {
   saveButton.classList.toggle('saving', savingClip)
   saveButton.style.setProperty('--progress', savingClip ? pct + '%' : '0%')
   saveButton.disabled = expired || exporting || !!drag
-  const allLabel = savingAll
-    ? pct > 0
-      ? `Saving… ${pct}%`
-      : 'Saving all…'
-    : 'Save All ' + hms(end - start)
+  const allLabel = savingAll ? (pct > 0 ? `Saving… ${pct}%` : 'Saving all…') : 'Save All ' + hms(end - start)
   if (saveAllButton.textContent !== allLabel) saveAllButton.textContent = allLabel
   const allTitle = `Save entire buffered history to Downloads${capture.p.keys.saveAll ? ' · ' + capture.p.keys.saveAll : ''}`
   if (saveAllButton.title !== allTitle) saveAllButton.title = allTitle
@@ -1530,8 +1741,7 @@ track.onpointerup = (e) => {
         : selection.from
     void preview(target)
     loopRange()
-  }
-  else if (!moved && (part === 'move' || part === 'seek')) void preview(t)
+  } else if (!moved && (part === 'move' || part === 'seek')) void preview(t)
   draw()
 }
 track.onlostpointercapture = () => {
@@ -1668,6 +1878,8 @@ const blockedReplayCodes = new Set([
   'MediaTrackPrevious',
   'MediaTrackNext',
 ])
+const hasEmbedIframe = () =>
+  location.hostname !== 'player.twitch.tv' && !!document.querySelector('iframe[src*="player.twitch.tv"]')
 function shadowControlHandlesKey(e: KeyboardEvent) {
   const focused = shadow.activeElement
   if (!focused) return false
@@ -1691,10 +1903,11 @@ window.addEventListener(
       isTyping(e)
     )
       return
-    if (e.key === 'Escape' && (selection || dockOpen)) {
+    if (e.key === 'Escape' && (selection || dockOpen || exporting)) {
       e.preventDefault()
       e.stopImmediatePropagation()
-      void action('close')
+      if (exporting) void action(confirmCancelOpen ? 'dismissCancelSave' : 'cancelSave')
+      else void action('close')
       return
     }
     const k = keyName(e),
@@ -1702,10 +1915,16 @@ window.addEventListener(
     if (a) {
       e.preventDefault()
       e.stopImmediatePropagation()
-      if (!e.repeat || a === 'back' || a === 'forward') void action(a)
+      if (!e.repeat || a === 'back' || a === 'forward') {
+        if (!capture.video && hasEmbedIframe()) {
+          void request('relay-action', { command: a }).catch(() => {})
+        } else {
+          void action(a)
+        }
+      }
       return
     }
-    if ((player.active || selection) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if ((player.active || (selection && !exporting)) && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (shadowControlHandlesKey(e)) return
       if (blockedReplayCodes.has(e.code)) {
         e.preventDefault()
@@ -1729,7 +1948,7 @@ const blockReplayKey = (e: KeyboardEvent) => {
     e.ctrlKey ||
     e.metaKey ||
     e.altKey ||
-    !(player.active || selection)
+    !(player.active || (selection && !exporting))
   )
     return
   if (shadowControlHandlesKey(e)) return
@@ -1740,17 +1959,15 @@ const blockReplayKey = (e: KeyboardEvent) => {
 }
 window.addEventListener('keyup', blockReplayKey, listener)
 window.addEventListener('keypress', blockReplayKey, listener)
+const frameTarget = crypto.randomUUID()
 chrome.runtime.onMessage.addListener((m, _sender, respond) => {
+  if (m.target && m.target !== frameTarget) return
+  if (window !== window.top && m.op === 'action' && !m.target) return
+  // When an embed-replacement script swaps the main player for a player.twitch.tv
+  // iframe, let the iframe's content script answer status and action requests.
+  if (!capture.video && hasEmbedIframe()) return
   if (m.op === 'status') {
-    respond(status())
-    return
-  }
-  if (m.op === 'export-progress' && exporting) {
-    exportProgress = Number(m.progress) || 0
-    if (!selection && exportMode === 'all' && exportProgress > 0) {
-      notice('Saving full buffer…', `Stitching across quality change… ${Math.round(bound(exportProgress, 0, 1) * 100)}%`)
-    }
-    paint()
+    respond({ ...status(), target: frameTarget, exporting })
     return
   }
   if (m.op === 'action') {

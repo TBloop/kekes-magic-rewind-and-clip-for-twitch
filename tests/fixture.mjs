@@ -40,6 +40,43 @@ export function sample() {
     ])
   return readFileSync(file)
 }
+export function sampleLow() {
+  const file = resolve(folder, 'sample-low.mp4')
+  if (!existsSync(file))
+    execFileSync('ffmpeg', [
+      '-loglevel',
+      'error',
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=size=320x180:rate=30',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=440:sample_rate=48000',
+      '-t',
+      '10',
+      '-c:v',
+      'libx264',
+      '-threads',
+      '4',
+      '-preset',
+      'veryfast',
+      '-g',
+      '30',
+      '-keyint_min',
+      '30',
+      '-sc_threshold',
+      '0',
+      '-c:a',
+      'aac',
+      '-movflags',
+      '+frag_keyframe+empty_moov+default_base_moof',
+      file,
+    ])
+  return readFileSync(file)
+}
 export function fragments(bytes) {
   const slices = []
   let start = 0

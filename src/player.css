@@ -47,6 +47,158 @@
   user-select: none;
   box-shadow: 0 10px 30px #000a;
 }
+.dock.exporting {
+  width: min(360px, calc(100% - 32px));
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(16px + var(--cut-bottom, 0px));
+  top: auto;
+  cursor: default;
+}
+.dock.exporting .scrubber,
+.dock.exporting .transport,
+.dock.exporting .editor,
+.dock.exporting .resize-edge {
+  display: none;
+}
+.save-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 11px;
+  border-radius: 9px;
+  background: #1b1b24;
+}
+.save-bar-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.save-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f4f2ff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.save-pct {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: #c9b2ff;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.dock button.save-cancel {
+  height: 25px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: #ffffff12;
+  border: 1px solid #ffffff22;
+  color: #e4e2ef;
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.dock button.save-cancel:hover {
+  background: #ff3b5228;
+  border-color: #ff3b5277;
+  color: #ffd9de;
+}
+.save-progress {
+  position: relative;
+  height: 7px;
+  border-radius: 99px;
+  background: #ffffff1a;
+  overflow: hidden;
+}
+.save-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #8739ec, #b384ff);
+  transition: width 0.12s linear;
+}
+.save-progress.indeterminate .save-progress-fill {
+  position: absolute;
+  width: 38%;
+  left: 0;
+  transition: none;
+  animation: twr-save-slide 1.15s ease-in-out infinite;
+}
+@keyframes twr-save-slide {
+  0% {
+    transform: translateX(-35%);
+  }
+  50% {
+    transform: translateX(185%);
+  }
+  100% {
+    transform: translateX(-35%);
+  }
+}
+.confirm-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 90;
+  pointer-events: auto;
+  background: rgba(8, 8, 14, 0.68);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.confirm-card {
+  width: min(350px, 100%);
+  background: #1c1c28;
+  border: 1px solid #47445f;
+  border-radius: 12px;
+  padding: 16px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
+  color: #f4f2ff;
+}
+.confirm-card h3 {
+  margin: 0 0 8px;
+  font-size: 14.5px;
+  font-weight: 650;
+}
+.confirm-card p {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #d4d2e4;
+}
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.confirm-actions button {
+  height: 31px;
+  padding: 0 13px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.confirm-actions button.keep-btn {
+  background: #2b2b3a;
+  border-color: #4a4860;
+  color: #efeff5;
+}
+.confirm-actions button.keep-btn:hover {
+  background: #38384b;
+}
+.confirm-actions button.danger-btn {
+  background: #d9364a;
+  color: #fff;
+}
+.confirm-actions button.danger-btn:hover {
+  background: #ef4459;
+}
 .scrubber {
   display: flex;
   align-items: center;

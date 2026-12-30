@@ -2,7 +2,7 @@
   "name": "kekes-magic-rewind-and-clip-for-twitch",
   "private": true,
   "type": "module",
-  "version": "0.6.16",
+  "version": "0.6.17",
   "license": "MIT",
   "scripts": {
     "format": "prettier --write src tests public *.mjs package.json tsconfig.json",
@@ -10,6 +10,7 @@
     "build:firefox": "tsc --noEmit && node build.mjs --firefox",
     "build:all": "tsc --noEmit && node build.mjs && node build.mjs --firefox",
     "test": "node --test tests/*.test.mjs",
+    "smoke:export": "node tests/export.mjs",
     "smoke": "node tests/browser.mjs",
     "smoke:firefox": "node tests/firefox.mjs"
   },

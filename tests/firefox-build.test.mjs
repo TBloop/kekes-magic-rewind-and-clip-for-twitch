@@ -40,7 +40,7 @@ test('Firefox build produces a valid MV3 package separate from Chromium dist', (
   assert(bg.includes('usage'))
   assert(!popup.includes('Automatic memory protection'))
   assert(!popup.includes('Memory protection'))
-  assert(popup.includes('Actual Current RAM Usage:'))
+  assert(popup.includes('Buffered media:'))
   assert(popup.includes('Shift+J'))
   assert(popup.includes('Shift+L'))
   assert(popup.includes('Shift+End'))

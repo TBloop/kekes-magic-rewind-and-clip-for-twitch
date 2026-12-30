@@ -55,7 +55,7 @@ if (typeof MediaSource !== 'undefined' && typeof SourceBuffer !== 'undefined') {
   URL.createObjectURL = function (obj) {
     const url = create.call(this, obj)
     if (obj instanceof MediaSource) sources.set(obj, url)
-    else if (obj instanceof Blob && obj.size < 16384 && (!obj.type || obj.type.includes('javascript'))) {
+    else if (obj instanceof Blob && obj.size < 512 * 1024 && (!obj.type || obj.type.includes('javascript'))) {
       if (bootstraps.size >= 32) bootstraps.delete(bootstraps.keys().next().value!)
       bootstraps.set(url, obj)
     }
@@ -109,7 +109,7 @@ if (typeof MediaSource !== 'undefined' && typeof SourceBuffer !== 'undefined') {
       handleWorkers.set(data, worker)
       return
     }
-    if (depth < 3)
+    if (depth < 5)
       for (const child of Object.values(data).slice(0, 12)) rememberHandle(child, worker, depth + 1)
   }
   window.Worker = new Proxy(window.Worker, {

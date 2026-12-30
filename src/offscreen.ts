@@ -1,42 +1,112 @@
-import { message } from './shared.ts'
+import { buildExport, createWorkerBridge, runExportJob } from './export-job.ts'
+import { message, type ExportRequest } from './shared.ts'
 
 const streamBytes = new Map<chrome.runtime.Port, number>()
+const urls = new Map<string, number>()
+function revoke(url: string) {
+  clearTimeout(urls.get(url))
+  if (urls.delete(url)) URL.revokeObjectURL(url)
+}
+function registerUrl(blob: Blob) {
+  const url = URL.createObjectURL(blob)
+  urls.set(
+    url,
+    window.setTimeout(() => revoke(url), 60 * 60 * 1000),
+  )
+  return url
+}
 
 // Each content port owns its worker. Closing a tab immediately releases its in-memory packets.
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'rewind-buffer' || !port.sender?.tab) return
   const worker = new Worker('engine.js', { type: 'module' })
-  streamBytes.set(port, 0)
-  port.onMessage.addListener((m) => {
-    worker.postMessage(m, m.data instanceof ArrayBuffer ? [m.data] : [])
-  })
-  worker.onmessage = ({ data }) => {
-    if (data.stats) streamBytes.set(port, data.stats.bytes || 0)
+  const bridge = createWorkerBridge(worker)
+  const portExports = new Map<number, AbortController>()
+  const post = (data: unknown) => {
     try {
       port.postMessage(data)
     } catch {
       /* Port already closed. */
     }
   }
-  worker.onerror = (e) => {
-    try {
-      port.postMessage({ issue: e.message })
-    } catch {
-      /* Port already closed. */
+  streamBytes.set(port, 0)
+  port.onMessage.addListener((m) => {
+    if (m.type === 'cancel-export-job') {
+      portExports.get(m.id)?.abort()
+      portExports.delete(m.id)
+      return
     }
+    if (m.type === 'export-job' || m.type === 'preview-job') {
+      const id = m.id as number
+      const req = m.request as ExportRequest
+      const controller = new AbortController()
+      portExports.set(id, controller)
+      const deliver = async (blob: Blob, quality: string) => {
+        if (controller.signal.aborted) throw Error('Save canceled.')
+        const url = registerUrl(blob)
+        const cancel = () => {
+          revoke(url)
+          void chrome.runtime.sendMessage({ to: 'background', op: 'cancel-download', url }).catch(() => {})
+        }
+        controller.signal.addEventListener('abort', cancel, { once: true })
+        try {
+          const reply = await chrome.runtime.sendMessage({
+            to: 'background',
+            op: 'download-url',
+            url,
+            meta: req.meta,
+            recorded: req.recorded,
+            quality,
+            saveAs: req.saveAs,
+          })
+          if (!reply || reply.error) throw Error(reply?.error ?? 'Could not create download.')
+          return reply.value as number
+        } finally {
+          controller.signal.removeEventListener('abort', cancel)
+          revoke(url)
+        }
+      }
+      const work =
+        m.type === 'preview-job'
+          ? buildExport(bridge, req, () => {}, controller.signal)
+          : runExportJob(
+              bridge,
+              req,
+              deliver,
+              (stage, progress) => {
+                if (!controller.signal.aborted) post({ id, stage, progress })
+              },
+              controller.signal,
+            )
+      work
+        .then((result) => post({ id, result }))
+        .catch((e) => post({ id, error: message(e) }))
+        .finally(() => {
+          if (portExports.get(id) === controller) portExports.delete(id)
+        })
+      return
+    }
+    worker.postMessage(m, m.data instanceof ArrayBuffer ? [m.data] : [])
+  })
+  worker.onmessage = ({ data }) => {
+    if (bridge.handleMessage(data)) return
+    if (data.stats) streamBytes.set(port, data.stats.bytes || 0)
+    post(data)
   }
-  port.onDisconnect.addListener(() => {
+  const shutdown = () => {
     void chrome.runtime.lastError
+    for (const c of portExports.values()) c.abort()
+    portExports.clear()
+    bridge.abortAll()
     streamBytes.delete(port)
     worker.terminate()
-  })
+  }
+  worker.onerror = worker.onmessageerror = () => {
+    shutdown()
+    port.disconnect()
+  }
+  port.onDisconnect.addListener(shutdown)
 })
-const urls = new Map<string, number>()
-function revoke(url: string) {
-  clearTimeout(urls.get(url))
-  if (urls.delete(url)) URL.revokeObjectURL(url)
-}
-const compatibleJobs = new Map<string, AbortController>()
 chrome.runtime.onMessage.addListener((m, _sender, respond) => {
   if (m.to !== 'offscreen') return
   try {
@@ -50,48 +120,12 @@ chrome.runtime.onMessage.addListener((m, _sender, respond) => {
       respond({ bytes, tabs })
       return
     }
-    if (m.type === 'cancel-compatible') {
-      compatibleJobs.get(m.jobId)?.abort()
-      compatibleJobs.delete(m.jobId)
-      respond(true)
-      return
-    }
-    if (m.type === 'compress') {
-      import('./audio')
-        .then(({ compress }) => compress(m.blob, m.profile, m.duration))
-        .then((blob) => respond({ blob }))
-        .catch((e) => respond({ error: message(e) }))
-      return true
-    }
-    if (m.type === 'compatible') {
-      const controller = new AbortController()
-      if (typeof m.jobId === 'string' && m.jobId) compatibleJobs.set(m.jobId, controller)
-      const report = (progress: number) => {
-        if (m.tabId != null && !controller.signal.aborted)
-          void chrome.runtime
-            .sendMessage({ to: 'background', op: 'export-progress', tabId: m.tabId, progress })
-            .catch(() => {})
-      }
-      import('./transcode')
-        .then(({ compatible }) => compatible(m.segments, report, controller.signal))
-        .then((result) => respond(result))
-        .catch((e) => respond({ error: message(e) }))
-        .finally(() => {
-          if (typeof m.jobId === 'string' && compatibleJobs.get(m.jobId) === controller)
-            compatibleJobs.delete(m.jobId)
-        })
-      return true
-    }
     if (m.release) {
       revoke(m.release)
       respond(true)
       return
     }
-    const url = URL.createObjectURL(m.blob)
-    urls.set(
-      url,
-      window.setTimeout(() => revoke(url), 60 * 60 * 1000),
-    )
+    const url = registerUrl(m.blob)
     respond({ url })
   } catch (e) {
     respond({ error: message(e) })

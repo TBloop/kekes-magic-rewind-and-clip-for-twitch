@@ -3,9 +3,10 @@ import assert from 'node:assert/strict'
 import { Input, BufferSource, MP4, EncodedPacketSink } from 'mediabunny'
 import { Ring } from '../src/media.ts'
 import { defaults, filename, channelAt, enabled, ram, duration, hms, clock, presets } from '../src/shared.ts'
-import { sample, fragments } from './fixture.mjs'
+import { sample, sampleLow, fragments } from './fixture.mjs'
 const data = sample(),
-  chunks = fragments(data)
+  chunks = fragments(data),
+  lowChunks = fragments(sampleLow())
 const push = (ring, data, offset = 0) =>
   ring.ingest({ type: 'data', mode: 'Original', key: 's1', offset, data })
 async function inspect(result) {
@@ -166,6 +167,8 @@ test('hms formatting and keyframe-aligned full buffer render have zero preroll',
   const s = ring.stats()
   const segs = await ring.renderSegments(s.start, s.end, true)
   assert.equal(segs.length, 1)
+  assert.equal(segs[0].codec, 'avc')
+  assert((segs[0].preroll ?? 1) < 0.04, 'Aligned full buffer should report zero preroll')
   const input = new Input({ source: new BufferSource(await segs[0].blob.arrayBuffer()), formats: [MP4] })
   try {
     const v = await input.getPrimaryVideoTrack()
@@ -175,4 +178,257 @@ test('hms formatting and keyframe-aligned full buffer render have zero preroll',
   } finally {
     input.dispose()
   }
+})
+test('non-fastStart chunk-coalesced MP4 output is valid and readable', async () => {
+  const { mp4Output } = await import('../src/mp4.ts')
+  const { EncodedVideoPacketSource, EncodedAudioPacketSource } = await import('mediabunny')
+  const srcInput = new Input({ source: new BufferSource(data), formats: [MP4] })
+  try {
+    const v = await srcInput.getPrimaryVideoTrack()
+    const a = await srcInput.getPrimaryAudioTrack()
+    const vCodec = await v.getCodec(),
+      vCfg = await v.getDecoderConfig()
+    const aCodec = await a.getCodec(),
+      aCfg = await a.getDecoderConfig()
+    const { output, finish } = mp4Output(false, false)
+    const pic = new EncodedVideoPacketSource(vCodec)
+    const snd = new EncodedAudioPacketSource(aCodec)
+    output.addVideoTrack(pic)
+    output.addAudioTrack(snd)
+    await output.start()
+    let vf = true
+    for await (const p of new EncodedPacketSink(v).packets()) {
+      await pic.add(p, vf ? { decoderConfig: vCfg } : undefined)
+      vf = false
+    }
+    let af = true
+    for await (const p of new EncodedPacketSink(a).packets()) {
+      await snd.add(p, af ? { decoderConfig: aCfg } : undefined)
+      af = false
+    }
+    const blob = await finish()
+    assert(blob.size > 10000)
+    await inspect({ blob, start: 0, end: await v.computeDuration() })
+  } finally {
+    srcInput.dispose()
+  }
+})
+test('overlapping lower-res duplicate segments are dropped instead of creating fake quality breaks or loops', async () => {
+  const ring = new Ring()
+  // chunks[0] is init (ftyp+moov), chunks[1..] are 1-second fragments (640x360 vs 320x180)
+  for (let i = 1; i <= 6; i++) {
+    await push(ring, chunks[0])
+    await push(ring, chunks[i])
+    // Overlapping low-res duplicate at the exact same rawTime (reproduces ad-blocker / MSE overwrite bug)
+    await push(ring, lowChunks[0])
+    await push(ring, lowChunks[i])
+  }
+  const s = ring.stats()
+  assert.deepEqual(s.qualityChanges, [])
+  assert.equal(s.gaps, 0)
+  assert.equal(s.quality, '360p30')
+  assert(Math.abs(s.end - 6) < 0.2, 'Duration should stay ~6s, not double to ~12s: ' + s.end)
+  const segs = await ring.renderSegments(0, s.end, true)
+  assert.equal(segs.length, 1)
+  await inspect(segs[0])
+})
+test('overlapping higher-res upgrade replaces lower-res segment in-place without repeating time', async () => {
+  const ring = new Ring()
+  await push(ring, chunks[0])
+  await push(ring, chunks[1])
+  await push(ring, chunks[2])
+  // Low-res arrives first for [2..4], then high-res overwrites [2..4] in-place
+  await push(ring, lowChunks[0])
+  await push(ring, lowChunks[3])
+  await push(ring, lowChunks[4])
+  await push(ring, chunks[0])
+  await push(ring, chunks[3])
+  await push(ring, chunks[4])
+  const s = ring.stats()
+  assert.deepEqual(s.qualityChanges, [])
+  assert.equal(s.gaps, 0)
+  assert.equal(s.quality, '360p30')
+  assert(Math.abs(s.end - 4) < 0.2, 'Duration should stay ~4s after in-place upgrade: ' + s.end)
+  const segs = await ring.renderSegments(0, s.end, true)
+  assert.equal(segs.length, 1)
+  await inspect(segs[0])
+})
+test('concurrent secondary lower-res SourceBuffer key is ignored while primary stream is active', async () => {
+  const ring = new Ring()
+  await ring.ingest({ type: 'data', mode: 'Original', key: 's1', offset: 0, data: chunks[0] })
+  await ring.ingest({ type: 'data', mode: 'Original', key: 's3', offset: 500, data: lowChunks[0] })
+  for (let i = 1; i <= 5; i++) {
+    await ring.ingest({ type: 'data', mode: 'Original', key: 's1', offset: 0, data: chunks[i] })
+    // Simultaneous secondary SourceBuffer at a completely different rawTime epoch (offset 500)
+    await ring.ingest({ type: 'data', mode: 'Original', key: 's3', offset: 500, data: lowChunks[i] })
+  }
+  const s = ring.stats()
+  assert.deepEqual(s.qualityChanges, [])
+  assert.equal(s.gaps, 0)
+  assert.equal(s.quality, '360p30')
+  assert(Math.abs(s.end - 5) < 0.2, 'Duration should reflect only primary stream (~5s): ' + s.end)
+  const segs = await ring.renderSegments(0, s.end, true)
+  assert.equal(segs.length, 1)
+  await inspect(segs[0])
+})
+test('prepareAudioExport extracts tiny audio-only MP4 and muxes video once on finalize', async () => {
+  const ring = new Ring()
+  for (const part of chunks.slice(0, 12)) await push(ring, part)
+  const s = ring.stats()
+  // Normal mode at a non-keyframe start needs re-encoding, so prepareAudioExport defers to segments/compatible.
+  assert.equal(ring.prepareAudioExport(3.5, 8.5, false, false, 'clip'), null)
+  // Fast mode or Save All with no quality change uses the audio-only fast path.
+  const snap = ring.prepareAudioExport(3.5, 8.5, false, true, 'clip')
+  assert(snap, 'Fast mode clip with audio should use prepareAudioExport')
+  const audioSlices = await snap.audioSlicesPromise
+  assert.equal(audioSlices.length, 1)
+  assert(audioSlices[0].blob.size > 0 && audioSlices[0].blob.size < 150000, 'Audio-only blob should be tiny: ' + audioSlices[0].blob.size)
+  // Even after pruning the ring buffer, the snapshotted video frames still finalize cleanly!
+  ring.seconds = 1
+  ring.prune()
+  const finalBlob = await snap.finalize(audioSlices[0].blob)
+  await inspect({ blob: finalBlob, start: snap.meta.start, end: snap.meta.end })
+  // Also test null fallback (original audio) on a second snapshot.
+  const ring2 = new Ring()
+  for (const part of chunks.slice(0, 12)) await push(ring2, part)
+  const snap2 = ring2.prepareAudioExport(0, ring2.stats().end, true, true, 'all')
+  assert(snap2)
+  await snap2.audioSlicesPromise
+  const fallbackBlob = await snap2.finalize(null)
+  await inspect({ blob: fallbackBlob, start: snap2.meta.start, end: snap2.meta.end })
+})
+test('fastStitch losslessly stitches H.264 quality changes into a single avc3 MP4 without re-encoding', async () => {
+  const ring = new Ring()
+  // Feed 3s of 360p30 followed by 3s of 180p30 at offset=3 (genuine quality change, non-overlapping!)
+  await push(ring, chunks[0], 0)
+  for (let i = 1; i <= 3; i++) await push(ring, chunks[i], 0)
+  await push(ring, lowChunks[0], 3)
+  for (let i = 1; i <= 3; i++) await push(ring, lowChunks[i], 3)
+  const s = ring.stats()
+  assert.equal(s.qualityChanges.length, 1, 'Expected 1 genuine quality change')
+  // Normal mode (fastStitch = false) splits into 2 segments for clean single-res re-encoding
+  const normalSegs = await ring.renderSegments(0, s.end, true, undefined, undefined, false)
+  assert.equal(normalSegs.length, 2)
+  // Fast Mode (fastStitch = true) stitches both qualities into ONE single avc3 MP4!
+  const fastSegs = await ring.renderSegments(0, s.end, true, undefined, undefined, true)
+  assert.equal(fastSegs.length, 1)
+  assert.equal(fastSegs[0].quality, '360p30')
+  await inspect(fastSegs[0])
+  // And prepareAudioExport with fastMode = true across a quality change uses the audio-only FFZ + avc3 path!
+  assert.equal(ring.prepareAudioExport(0, s.end, true, false, 'clip'), null)
+  const snap = ring.prepareAudioExport(0, s.end, true, true, 'clip')
+  assert(snap, 'Fast mode across H.264 quality change should use prepareAudioExport + avc3')
+  const audioSlices = await snap.audioSlicesPromise
+  assert(audioSlices.length >= 1 && audioSlices[0].blob.size > 0)
+  const finalBlob = await snap.finalize(audioSlices[0].blob)
+  await inspect({ blob: finalBlob, start: snap.meta.start, end: snap.meta.end })
+  // Even when audio decoderConfig changes mid-stream during a quality dip, Fast Mode STILL
+  // keeps lossless avc3 video and splits only the tiny audio track into slices!
+  const mid = Math.floor(ring.sounds.length / 2)
+  for (let i = mid; i < ring.sounds.length; i++) {
+    ring.sounds[i] = {
+      ...ring.sounds[i],
+      a: {
+        codec: ring.sounds[i].a.codec,
+        config: { ...ring.sounds[i].a.config, description: new Uint8Array([0x12, 0x10]) },
+      },
+    }
+  }
+  const mixedNoFfz = ring.prepareAudioExport(0, s.end, true, true, 'clip', false)
+  assert(mixedNoFfz, 'Fast Mode without FFZ must still use audio-only normalize + avc3 when audio config changes')
+  assert.equal(mixedNoFfz.needsNormalize, true)
+  const mixedSlices = await mixedNoFfz.audioSlicesPromise
+  assert.equal(mixedSlices.length, 2, 'Expected 2 audio slices across audio config change')
+})
+test('identical SPS/PPS with differing avcC reserved/trailing bytes does not trigger false quality changes', async () => {
+  const ring = new Ring()
+  await push(ring, chunks[0], 0)
+  await push(ring, chunks[1], 0)
+  await push(ring, chunks[2], 0)
+  // Simulate a Twitch CDN edge switch whose avcC has identical SPS/PPS NALUs but extra trailing bytes
+  const firstV = ring.groups[0].v
+  const origDesc = new Uint8Array(firstV.config.description)
+  const paddedDesc = new Uint8Array(origDesc.length + 4)
+  paddedDesc.set(origDesc, 0)
+  paddedDesc.set([0xfc, 0xf8, 0xf8, 0x00], origDesc.length)
+  const secondGroup = ring.groups[1]
+  // Push a third group with paddedDesc via picture() check: compatible() should treat them as identical!
+  const fakeV = { codec: firstV.codec, config: { ...firstV.config, codec: firstV.config.codec.toUpperCase(), description: paddedDesc } }
+  ring.picture(secondGroup.video[0].packet, secondGroup.start + 1 - ring.shift, fakeV, 'Original')
+  assert.deepEqual(ring.stats().qualityChanges, [], 'Identical SPS/PPS with different avcC trailing bytes/case should not mark a quality change')
+})
+test('frame gap before a quality change never crashes export and keeps A/V aligned', async () => {
+  const ring = new Ring()
+  await push(ring, chunks[0], 0)
+  for (let i = 1; i <= 3; i++) await push(ring, chunks[i], 0)
+  // Introduce a genuine 250ms timeline gap right before switching to 180p30
+  await push(ring, lowChunks[0], 3.25)
+  for (let i = 1; i <= 3; i++) await push(ring, lowChunks[i], 3.25)
+  const s = ring.stats()
+  assert.equal(s.qualityChanges.length, 1)
+  // Normal split must succeed without throwing "The selection crosses a quality change or expired video"
+  const normalSegs = await ring.renderSegments(0, s.end, false, undefined, undefined, false)
+  assert.equal(normalSegs.length, 2)
+  // Fast Mode avc3 stitch must close the gap cleanly and preserve exact duration + audio sync
+  const fastSegs = await ring.renderSegments(0, s.end, false, undefined, undefined, true)
+  assert.equal(fastSegs.length, 1)
+  await inspect(fastSegs[0])
+})
+test('single-video-quality audio config switch triggers audio normalization instead of dropping audio', async () => {
+  const ring = new Ring()
+  for (const part of chunks.slice(0, 7)) await push(ring, part)
+  const s = ring.stats()
+  const mid = Math.floor(ring.sounds.length / 2)
+  for (let i = mid; i < ring.sounds.length; i++) {
+    ring.sounds[i] = {
+      ...ring.sounds[i],
+      a: {
+        codec: ring.sounds[i].a.codec,
+        config: { ...ring.sounds[i].a.config, description: new Uint8Array([0x12, 0x10]) },
+      },
+    }
+  }
+  const snap = ring.prepareAudioExport(0, s.end, true, true, 'all', false)
+  assert(snap, 'Single-quality Save All with mixed audio configs must normalize audio instead of dropping it')
+  assert.equal(snap.needsNormalize, true)
+  assert.equal(snap.reencode, false)
+  const slices = await snap.audioSlicesPromise
+  assert.equal(slices.length, 2)
+  await assert.rejects(snap.finalize(null), /Audio conversion required/)
+  const ffz = ring.prepareAudioExport(0, s.end, true, true, 'all', true)
+  assert.equal(ffz.needsNormalize, true)
+  assert.equal((await ffz.audioSlicesPromise).length, 2)
+  await assert.rejects(ffz.finalize(null), /Audio conversion required/)
+  await assert.rejects(ring.renderSegments(0, s.end), /cannot convert/)
+})
+
+test('a new video source continuing at a lower quality is accepted without a false gap', async () => {
+  const ring = new Ring()
+  for (const part of chunks.slice(0, 4)) await push(ring, part)
+  for (const data of lowChunks.slice(0, 4))
+    await ring.ingest({ type: 'data', mode: 'Original', key: 'replacement', offset: 3, data })
+  const s = ring.stats()
+  assert.equal(Math.round(s.end), 6)
+  assert.equal(s.gaps, 0)
+  assert.equal(s.qualityChanges.length, 1)
+  await inspect((await ring.renderSegments(0, s.end, true, undefined, undefined, true))[0])
+})
+
+test('an open editor has bounded history and an export snapshot survives expiry', async () => {
+  const ring = new Ring()
+  ring.seconds = 5
+  ring.editingFrom = 0
+  for (const part of chunks) await push(ring, part)
+  const snapshot = ring.prepareAudioExport(0, 6, true, false, 'all', false)
+  for (let i = 0; i < 6; i++) {
+    ring.cut(true)
+    for (const part of chunks) await push(ring, part)
+  }
+  const s = ring.stats()
+  assert.equal(Math.round(s.end - s.start), 125)
+  ring.editingFrom = undefined
+  ring.prune()
+  assert.equal(Math.round(s.end - ring.stats().start), 5)
+  for (let attempt = 0; attempt < 2; attempt++)
+    await inspect({ ...snapshot.meta, blob: await snapshot.finalize(null) })
 })

@@ -5,7 +5,7 @@
   "name": "keke's Magic Rewind and Clip for Twitch",
   "short_name": "Magic Rewind",
   "description": "Rewind Twitch streams and select a clip to save directly in the player.",
-  "version": "0.6.16",
+  "version": "0.6.17",
   "icons": {
     "16": "16.png",
     "32": "32.png",
@@ -30,14 +30,27 @@
   ],
   "content_scripts": [
     {
-      "matches": ["https://www.twitch.tv/*", "https://twitch.tv/*", "https://player.twitch.tv/*"],
+      "matches": ["https://www.twitch.tv/*", "https://twitch.tv/*"],
       "run_at": "document_start",
       "world": "MAIN",
       "js": ["tap.js"]
     },
     {
-      "matches": ["https://www.twitch.tv/*", "https://twitch.tv/*", "https://player.twitch.tv/*"],
+      "matches": ["https://www.twitch.tv/*", "https://twitch.tv/*"],
       "run_at": "document_start",
+      "js": ["content.js"]
+    },
+    {
+      "matches": ["https://player.twitch.tv/*"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN",
+      "js": ["tap.js"]
+    },
+    {
+      "matches": ["https://player.twitch.tv/*"],
+      "run_at": "document_start",
+      "all_frames": true,
       "js": ["content.js"]
     }
   ]

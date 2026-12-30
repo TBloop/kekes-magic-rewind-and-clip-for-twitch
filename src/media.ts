@@ -1,6 +1,8 @@
+import { transcodeFromRing } from './transcode-ring.ts'
 import {
   Input,
   MP4,
+  BlobSource,
   BufferSource,
   EncodedPacketSink,
   EncodedPacket,
@@ -9,7 +11,7 @@ import {
   type VideoCodec,
   type AudioCodec,
 } from 'mediabunny'
-import { mp4Output } from './mp4.ts'
+import { AudioStreamReader, mp4Output } from './mp4.ts'
 import { bound, type Stats, type Result, type Raw } from './shared.ts'
 
 const join = (...parts: Uint8Array[]) => {
@@ -75,7 +77,7 @@ type Group = {
 type Sound = Frame & { a: A }
 function compatible(x: V | A, y: V | A) {
   if (x === y) return true
-  if (x.codec !== y.codec || x.config.codec !== y.config.codec) return false
+  if (x.codec !== y.codec || x.config.codec.toLowerCase() !== y.config.codec.toLowerCase()) return false
   const desc = (c: V | A) => {
     const d = c.config.description
     return d
@@ -86,7 +88,84 @@ function compatible(x: V | A, y: V | A) {
   }
   const a = desc(x),
     b = desc(y)
-  return a.length === b.length && a.every((n, i) => n === b[i])
+  if (a.length === b.length && a.every((n, i) => n === b[i])) return true
+  // Two H.264 avcC boxes with byte-identical SPS + PPS NALUs are decoder-identical even if
+  // packager reserved bits or trailing extension bytes differ across Twitch CDN edges.
+  if (x.codec === 'avc') {
+    const pa = avcParameterSets(x.config.description)
+    const pb = avcParameterSets(y.config.description)
+    if (pa && pb && pa.length === pb.length && pa.every((n, i) => n === pb[i])) return true
+  }
+  return false
+}
+function pixels(v: V) {
+  const w = v.config.codedWidth ?? v.config.displayAspectWidth ?? 0
+  const h = v.config.codedHeight ?? v.config.displayAspectHeight ?? 0
+  return w * h
+}
+
+// Parse AVCDecoderConfigurationRecord (avcC) into 4-byte length-prefixed SPS + PPS NALUs
+// for ISO/IEC 14496-15 avc3 in-band parameter set injection on keyframes.
+function avcParameterSets(desc: AllowSharedBufferSource | undefined, allowEmpty = false): Uint8Array | null {
+  if (!desc) return allowEmpty ? new Uint8Array(0) : null
+  const b = ArrayBuffer.isView(desc)
+    ? new Uint8Array(desc.buffer, desc.byteOffset, desc.byteLength)
+    : new Uint8Array(desc)
+  if (b.length < 7 || b[0] !== 1 || (b[4] & 3) !== 3) return null
+  const nalus: Uint8Array[] = []
+  let pos = 5
+  const numSps = b[pos++] & 0x1f
+  for (let i = 0; i < numSps; i++) {
+    if (pos + 2 > b.length) return null
+    const len = (b[pos] << 8) | b[pos + 1]
+    pos += 2
+    if (len <= 0 || pos + len > b.length) return null
+    nalus.push(b.subarray(pos, pos + len))
+    pos += len
+  }
+  if (pos >= b.length) return null
+  const numPps = b[pos++]
+  for (let i = 0; i < numPps; i++) {
+    if (pos + 2 > b.length) return null
+    const len = (b[pos] << 8) | b[pos + 1]
+    pos += 2
+    if (len <= 0 || pos + len > b.length) return null
+    nalus.push(b.subarray(pos, pos + len))
+    pos += len
+  }
+  if (!nalus.length) return allowEmpty ? new Uint8Array(0) : null
+  const total = nalus.reduce((s, n) => s + 4 + n.length, 0)
+  const out = new Uint8Array(total)
+  const view = new DataView(out.buffer)
+  let off = 0
+  for (const n of nalus) {
+    view.setUint32(off, n.length)
+    off += 4
+    out.set(n, off)
+    off += n.length
+  }
+  return out
+}
+
+function hasInBandSps(data: Uint8Array): boolean {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
+  let pos = 0
+  for (let checked = 0; checked < 8 && pos + 5 <= data.byteLength; checked++) {
+    const len = view.getUint32(pos)
+    if (len <= 0 || pos + 4 + len > data.byteLength) break
+    const nalType = data[pos + 4] & 0x1f
+    if (nalType === 7) return true
+    if (nalType === 5 || nalType === 1) break
+    pos += 4 + len
+  }
+  return false
+}
+
+function prependParameterSets(prefix: Uint8Array, data: Uint8Array): Uint8Array {
+  const out = new Uint8Array(prefix.length + data.length)
+  out.set(prefix, 0)
+  out.set(data, prefix.length)
+  return out
 }
 
 export class Ring {
@@ -99,7 +178,8 @@ export class Ring {
   editingFrom?: number
   private floor(end: number) {
     const normal = end - this.seconds - this.ahead
-    return this.editingFrom != null ? Math.min(normal, this.editingFrom) : normal
+    // Permit two extra minutes of editing without pinning a live stream indefinitely.
+    return this.editingFrom == null ? normal : Math.max(normal - 120, Math.min(normal, this.editingFrom))
   }
   private ahead = 0
   private parsers = new Map<string, Fragments>()
@@ -107,6 +187,13 @@ export class Ring {
   private sounds: Sound[] = []
   private pending: Sound[] = []
   private shift?: number
+  private runStart = 0
+  private dropOverlap = false
+  private activeVideoKey?: string
+  private activeVideoAt = 0
+  private activeVideoPixels = 0
+  private activeAudioKey?: string
+  private activeAudioAt = 0
   private gap = false
   private videoBytes = 0
   private audioBytes = 0
@@ -114,26 +201,41 @@ export class Ring {
   private get last() {
     return this.groups.at(-1)
   }
+  private trimTail(at: number, popMargin = 0, audioMargin = 0) {
+    while (this.last && this.last.start >= at - popMargin) this.videoBytes -= this.groups.pop()!.bytes
+    const tail = this.last
+    if (tail && tail.end > at + (popMargin ? 0.01 : 0)) {
+      tail.video = tail.video.filter((f) => f.t < at)
+      this.videoBytes -= tail.bytes
+      tail.bytes = tail.video.reduce((n, f) => n + f.packet.byteLength, 0)
+      this.videoBytes += tail.bytes
+      tail.end = at
+      // Never leave a tiny zombie stub (<0.25s) of a quality-changed group after an in-place upgrade.
+      if (!tail.video.length || (tail.changed && tail.end - tail.start < 0.25)) {
+        this.videoBytes -= this.groups.pop()!.bytes
+      }
+    }
+    while (this.sounds.length > this.audioHead && this.sounds.at(-1)!.t >= at - audioMargin)
+      this.audioBytes -= this.sounds.pop()!.packet.byteLength
+  }
   // Keep the init boxes for an in-place interruption. New players get new parser IDs.
   cut(reset = false, at?: number) {
     // MSE often queues a few seconds ahead. On a detected ad, drop unplayed
     // packets so that preloaded ads cannot leak into the recovered stream.
     if (at != null && this.last && at < this.last.end) {
-      while (this.last && this.last.start >= at) this.videoBytes -= this.groups.pop()!.bytes
-      const tail = this.last
-      if (tail && tail.end > at) {
-        tail.video = tail.video.filter((f) => f.t < at)
-        this.videoBytes -= tail.bytes
-        tail.bytes = tail.video.reduce((n, f) => n + f.packet.byteLength, 0)
-        this.videoBytes += tail.bytes
-        tail.end = at
-      }
-      while (this.sounds.length > this.audioHead && this.sounds.at(-1)!.t >= at)
-        this.audioBytes -= this.sounds.pop()!.packet.byteLength
+      this.trimTail(at)
       this.ahead = 0
     }
-    if (reset) this.parsers.clear()
+    if (reset) {
+      this.parsers.clear()
+      this.activeVideoKey = undefined
+      this.activeVideoAt = 0
+      this.activeVideoPixels = 0
+      this.activeAudioKey = undefined
+      this.activeAudioAt = 0
+    }
     this.shift = undefined
+    this.dropOverlap = false
     this.gap = true
     this.pending = []
     this.pendingBytes = 0
@@ -144,25 +246,63 @@ export class Ring {
       if (this.parsers.size >= 12) this.parsers.delete(this.parsers.keys().next().value!)
       this.parsers.set(raw.key, (parser = new Fragments()))
     }
+    const now = Date.now()
+    let rejectedKey = false
     try {
       for (const data of parser.feed(raw.data)) {
         const input = new Input({ source: new BufferSource(data), formats: [MP4] })
         try {
           const video = await input.getPrimaryVideoTrack()
+          let droppedVideoOverlap = false
           if (video) {
             const codec = await video.getCodec(),
               config = await video.getDecoderConfig()
             if (!codec || !config) throw Error('Unsupported video codec')
             const v = { codec, config }
-            for await (const packet of new EncodedPacketSink(video).packets()) {
-              this.picture(packet, packet.timestamp + raw.offset, v, raw.mode)
+            const px = pixels(v)
+            const videoSink = new EncodedPacketSink(video)
+            // A new key continuing the same timeline is a handoff, even on a downgrade.
+            const continues = async () => {
+              if (this.shift == null || !this.last) return false
+              const first = await videoSink.getFirstPacket()
+              if (!first || first.type !== 'key') return false
+              const delta = first.timestamp + raw.offset + this.shift - this.last.end
+              return delta >= -0.05 && delta <= 0.25
+            }
+            // Ignore a concurrent lower/equal-res secondary SourceBuffer (e.g. ad-blocker
+            // backup stream or mini-player) while the primary video SourceBuffer is active.
+            const switching = this.activeVideoKey && this.activeVideoKey !== raw.key
+            const handoff = switching && (await continues())
+            if (switching && !handoff && now - this.activeVideoAt < 15000 && px <= this.activeVideoPixels) {
+              rejectedKey = true
+            } else {
+              if (switching && !handoff) {
+                this.cut()
+              }
+              this.activeVideoKey = raw.key
+              this.activeVideoAt = now
+              this.activeVideoPixels = px
+              for await (const packet of videoSink.packets()) {
+                this.picture(packet, packet.timestamp + raw.offset, v, raw.mode)
+              }
+              droppedVideoOverlap = this.dropOverlap
             }
           }
           const audio = await input.getPrimaryAudioTrack()
-          if (audio) {
+          if (audio && !rejectedKey && !droppedVideoOverlap) {
             const codec = await audio.getCodec(),
               config = await audio.getDecoderConfig()
             if (codec && config) {
+              if (
+                this.activeAudioKey &&
+                this.activeAudioKey !== raw.key &&
+                now - this.activeAudioAt < 15000 &&
+                raw.key !== this.activeVideoKey
+              ) {
+                continue
+              }
+              this.activeAudioKey = raw.key
+              this.activeAudioAt = now
               const a = { codec, config }
               for await (const packet of new EncodedPacketSink(audio).packets()) {
                 this.sound(packet, packet.timestamp + raw.offset, a)
@@ -178,28 +318,60 @@ export class Ring {
       this.parsers.delete(raw.key)
       throw e
     }
-    if (raw.mode === 'Original' && this.shift != null && raw.clock != null)
+    if (!rejectedKey && raw.mode === 'Original' && this.shift != null && raw.clock != null)
       this.ahead = bound((this.last?.end ?? 0) - raw.clock - this.shift, 0, 30)
-    else this.ahead = 0
+    else if (!rejectedKey) this.ahead = 0
     this.prune()
   }
   private picture(packet: EncodedPacket, rawTime: number, v: V, mode: string) {
     if (!Number.isFinite(rawTime)) return
-    const prev = this.last
+    let prev = this.last
     if (this.shift !== undefined && prev) {
-      const delta = rawTime + this.shift - prev.end
-      if (delta > 1.25 || delta < -1.25) this.cut()
+      const candidate = rawTime + this.shift
+      const delta = candidate - prev.end
+      if (packet.type === 'key') {
+        this.dropOverlap = false
+        if (delta < -0.05 && delta >= -15 && candidate >= this.runStart - 0.5) {
+          // MSE SourceBuffer re-appended an overlapping GOP at the same timeline position
+          // (e.g. ABR quality swap or Twitch ad-blocker 480p backup overlapping 1080p60).
+          // Keep the higher-resolution version in-place instead of cutting and repeating it.
+          const existing = this.groups.findLast((g) => g.start <= candidate + 0.1 && g.end > candidate + 0.05)
+          if (existing) {
+            if (pixels(v) <= pixels(existing.v)) {
+              this.dropOverlap = true
+              return
+            }
+            this.trimTail(candidate, 0.05, 0.005)
+            prev = this.last
+          } else {
+            this.cut()
+          }
+        } else if (delta > 1.25 || delta < -1.25) {
+          this.cut()
+        }
+      } else {
+        if (this.dropOverlap) return
+        if (delta < -1.25 && delta >= -15 && candidate >= this.runStart - 0.5) return
+        if (delta > 1.25 || delta < -1.25) this.cut()
+      }
+    } else if (this.dropOverlap && packet.type !== 'key') {
+      return
     }
     if (this.shift === undefined) {
       if (packet.type !== 'key') return
-      this.shift = (prev?.end ?? 0) - rawTime
+      this.dropOverlap = false
+      this.runStart = prev?.end ?? 0
+      this.shift = this.runStart - rawTime
       for (const s of this.pending) this.sound(s.packet, s.t, s.a)
       this.pending = []
       this.pendingBytes = 0
     }
     const t = rawTime + this.shift
     if (packet.type === 'key') {
-      if (prev && t < prev.start + 0.0001) return
+      if (prev && t < prev.start + 0.0001) {
+        this.dropOverlap = true
+        return
+      }
       this.groups.push({
         start: t,
         end: t,
@@ -282,13 +454,7 @@ export class Ring {
       audio: (tail?.t ?? -Infinity) > end - 3,
     }
   }
-  async render(
-    from: number,
-    to: number,
-    anchor = to - 0.001,
-    kind: 'play' | 'clip' = 'clip',
-    alignStart = false,
-  ): Promise<Result> {
+  private selectRange(from: number, to: number, anchor: number, kind: 'play' | 'clip', alignStart: boolean) {
     const stats = this.stats()
     if (!this.last || to <= stats.start || from >= to) throw Error('That moment is outside the buffer.')
     const end = bound(to, stats.start, stats.end)
@@ -350,9 +516,47 @@ export class Ring {
     while (aEnd < this.sounds.length && this.sounds[aEnd].t < maxT) aEnd++
     const audio = this.sounds.slice(lo, aEnd)
     const a = audio[0]?.a
+    const durs = video
+      .slice(0, 300)
+      .map((f) => f.packet.duration)
+      .filter((d) => d > 0)
+      .sort((a, b) => a - b)
+    const midDur = durs.length ? durs[Math.floor(durs.length / 2)] : 0
+    const rawFps = midDur > 0 ? Math.round(1 / midDur) : Math.round(video.length / (stop - start))
+    const fps = [24, 30, 60, 120].find((n) => Math.abs(rawFps - n) <= 1) ?? rawFps
+    const outHeight = v.config.codedHeight ?? v.config.displayAspectHeight
+    return {
+      v,
+      a,
+      video,
+      audio,
+      start,
+      stop,
+      decodeStart,
+      preroll: Math.max(0, start - decodeStart),
+      quality: outHeight ? outHeight + 'p' + fps : '',
+      gaps: groups.slice(1).filter((g) => g.cut).length,
+    }
+  }
+  async render(
+    from: number,
+    to: number,
+    anchor = to - 0.001,
+    kind: 'play' | 'clip' = 'clip',
+    alignStart = false,
+    onProgress?: (progress: number) => void,
+    isCanceled?: () => boolean,
+  ): Promise<Result> {
+    const { v, a, video, audio, start, stop, preroll, quality, gaps } = this.selectRange(
+      from,
+      to,
+      anchor,
+      kind,
+      alignStart,
+    )
     const sound = a ? new EncodedAudioPacketSource(a.codec) : undefined
     const picture = new EncodedVideoPacketSource(v.codec)
-    const { output, finish } = mp4Output(kind === 'play')
+    const { output, finish } = mp4Output(kind === 'play', stop - start <= 120)
     output.addVideoTrack(picture)
     if (sound) output.addAudioTrack(sound)
     await output.start()
@@ -364,7 +568,19 @@ export class Ring {
       })
     let i = 0,
       j = 0
+    const total = Math.max(1, video.length + audio.length)
+    let lastReport = 0
     while (i < video.length || j < audio.length) {
+      if (((i + j) & 255) === 0) {
+        if (isCanceled?.()) throw Error('Save canceled.')
+        if (onProgress) {
+          const now = performance.now()
+          if (now - lastReport >= 80) {
+            lastReport = now
+            onProgress(Math.min(0.99, (i + j) / total))
+          }
+        }
+      }
       if (i < video.length && (j === audio.length || video[i].t <= audio[j].t)) {
         await picture.add(stamp(video[i]), i ? undefined : { decoderConfig: v.config })
         i++
@@ -374,51 +590,656 @@ export class Ring {
         j++
       }
     }
+    if (isCanceled?.()) throw Error('Save canceled.')
+    picture.close()
+    sound?.close()
     const blob = await finish()
-    const durs = video
-      .slice(0, 300)
-      .map((f) => f.packet.duration)
-      .filter((d) => d > 0)
-      .sort((a, b) => a - b)
-    const midDur = durs.length ? durs[Math.floor(durs.length / 2)] : 0
-    const rawFps = midDur > 0 ? Math.round(1 / midDur) : Math.round(video.length / (stop - start))
-    const fps = [24, 30, 60, 120].find((n) => Math.abs(rawFps - n) <= 1) ?? rawFps
-    const outHeight = v.config.codedHeight ?? v.config.displayAspectHeight
+    onProgress?.(1)
     return {
       mime: kind === 'play' ? await output.getMimeType() : undefined,
+      codec: v.codec,
+      preroll,
       blob,
       start,
       end: stop,
-      quality: outHeight ? outHeight + 'p' + fps : '',
+      quality,
       audio: !!sound,
-      gaps: groups.slice(1).filter((g) => g.cut).length,
+      gaps,
     }
   }
-  async renderSegments(from: number, to: number, alignStart = false): Promise<Result[]> {
+  // Walk Ring.groups directly and coalesce adjacent compatible groups into runs.
+  // Never slices by cut timestamps or round-trips through selectRange(), so frame
+  // gaps before quality changes never crash exports and audio maps onto the exact
+  // same piecewise output timeline as video (zero A/V drift across gaps).
+  private selectExportRuns(from: number, to: number, alignStart: boolean) {
     const stats = this.stats()
     if (!this.last || to <= stats.start || from >= to) throw Error('That moment is outside the buffer.')
     if (from < stats.start - 0.04 || to > stats.end + 0.04) {
       throw Error('The selection crosses expired video. Move the purple range inside the buffer.')
     }
-    let start = from
+    const end = bound(to, stats.start, stats.end)
+    let effectiveFrom = from
     if (alignStart) {
-      const aligned = this.groups.find((g) => g.start >= from - 0.001 && g.start < to - 0.06)
-      if (aligned) start = aligned.start
+      const aligned = this.groups.find((g) => g.start >= from - 0.001 && g.start < end - 0.06)
+      if (aligned) effectiveFrom = aligned.start
     }
-    const cuts = stats.qualityChanges?.filter((t) => t > start + 0.04 && t < to - 0.04) ?? []
-    if (!cuts.length) return [await this.render(start, to, to - 0.001, 'clip', alignStart)]
-    const points = [start, ...cuts, to]
+    const first = this.groups.findLastIndex((g) => g.start <= Math.max(stats.start, effectiveFrom))
+    if (first < 0) throw Error('Waiting for a keyframe…')
+    let last = first
+    while (last + 1 < this.groups.length && this.groups[last + 1].start < end) last++
+    const slice = this.groups.slice(first, last + 1)
+    if (!slice.length) throw Error('Wait for a little more video.')
+
+    const grouped: Group[][] = []
+    for (const g of slice) {
+      const cur = grouped.at(-1)
+      if (!cur || !compatible(cur[0].v, g.v)) grouped.push([g])
+      else cur.push(g)
+    }
+
+    type ExportRun = {
+      v: V
+      frames: Frame[]
+      decodeStart: number
+      start: number
+      stop: number
+      outOffset: number
+      quality: string
+      gaps: number
+    }
+    type AlignedAudio = {
+      packet: EncodedPacket
+      t: number
+      outT: number
+      dur: number
+      a: A
+    }
+
+    const runs: ExportRun[] = []
+    const audio: AlignedAudio[] = []
+    let outOffset = 0
+    let bestV = grouped[0][0].v
+    let bestQuality = ''
+
+    const sliceAudioRange = (minT: number, maxT: number) => {
+      let lo = this.audioHead,
+        hi = this.sounds.length
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1
+        if (this.sounds[mid].t < minT) lo = mid + 1
+        else hi = mid
+      }
+      let aEnd = lo
+      while (aEnd < this.sounds.length && this.sounds[aEnd].t < maxT) aEnd++
+      return this.sounds.slice(lo, aEnd)
+    }
+
+    let lastAudioOutT = -1
+    for (let idx = 0; idx < grouped.length; idx++) {
+      const gs = grouped[idx]
+      const v = gs[0].v
+      const decodeStart = gs[0].start
+      const start =
+        idx === 0 ? (alignStart ? decodeStart : Math.max(decodeStart, effectiveFrom)) : decodeStart
+      const nextStart = idx + 1 < grouped.length ? grouped[idx + 1][0].start : end
+      const rawStop = Math.min(end, gs.at(-1)!.end, nextStart)
+      if (rawStop - start < 0.001) continue
+
+      const rawVideo = gs.flatMap((g) => g.video)
+      const lastVideo = rawVideo.findLastIndex((p) => p.t < rawStop - 0.000001)
+      const frames = lastVideo < 0 ? [] : rawVideo.slice(0, lastVideo + 1)
+      if (!frames.length) continue
+
+      const durs = frames
+        .slice(0, 300)
+        .map((f) => f.packet.duration)
+        .filter((d) => d > 0)
+        .sort((x, y) => x - y)
+      const midDur = durs.length ? durs[Math.floor(durs.length / 2)] : 0
+      const rawFps = midDur > 0 ? Math.round(1 / midDur) : Math.round(frames.length / (rawStop - start))
+      const fps = [24, 30, 60, 120].find((n) => Math.abs(rawFps - n) <= 1) ?? rawFps
+      const outHeight = v.config.codedHeight ?? v.config.displayAspectHeight
+      const quality = outHeight ? outHeight + 'p' + fps : ''
+      if (pixels(v) >= pixels(bestV) || !bestQuality) {
+        bestV = v
+        bestQuality = quality
+      }
+
+      const gaps = gs.slice(idx === 0 ? 1 : 0).filter((g) => g.cut).length
+      const run: ExportRun = {
+        v,
+        frames,
+        decodeStart,
+        start,
+        stop: rawStop,
+        outOffset,
+        quality,
+        gaps,
+      }
+      runs.push(run)
+
+      const runSounds = sliceAudioRange(start - 0.000001, rawStop - 0.000001)
+      for (const s of runSounds) {
+        const outT = outOffset + Math.max(0, s.t - start)
+        if (outT <= lastAudioOutT) continue
+        lastAudioOutT = outT
+        audio.push({
+          packet: s.packet,
+          t: s.t,
+          outT,
+          dur: Math.max(0, Math.min(rawStop - s.t, s.packet.duration)),
+          a: s.a,
+        })
+      }
+      outOffset += rawStop - start
+    }
+
+    if (!runs.length || outOffset < 0.06) throw Error('Wait for a little more video.')
+    const firstA = audio[0]?.a
+    const audioConsistent = !firstA || audio.every((s) => compatible(firstA, s.a))
+    const start = runs[0].start
+    const stop = start + outOffset
+    return {
+      runs,
+      audio,
+      firstA,
+      audioConsistent,
+      bestV,
+      start,
+      stop,
+      totalDuration: outOffset,
+      quality: bestQuality || runs.at(-1)!.quality,
+      codec: runs[0].v.codec,
+      preroll: Math.max(0, runs[0].start - runs[0].decodeStart),
+      gaps: runs.reduce((sum, r) => sum + r.gaps, 0),
+      segCount: runs.length,
+      cutEnds: runs.length > 1 ? runs.slice(0, -1).map((r) => r.stop) : [],
+    }
+  }
+  private buildAvc3Plan(plan: ReturnType<Ring['selectExportRuns']>) {
+    const psMap = new Map<V, Uint8Array>()
+    for (const r of plan.runs) {
+      if (r.v.codec !== 'avc') return null
+      if (!psMap.has(r.v)) {
+        const allowEmpty =
+          r.v.config.codec.toLowerCase().startsWith('avc3.') ||
+          (r.frames[0] != null && hasInBandSps(r.frames[0].packet.data))
+        const ps = avcParameterSets(r.v.config.description, allowEmpty)
+        if (!ps) return null
+        psMap.set(r.v, ps)
+      }
+    }
+    const entries: { packet: EncodedPacket; outT: number; dur: number; ps?: Uint8Array }[] = []
+    for (const r of plan.runs) {
+      const ps = psMap.get(r.v)!
+      // Reordered frames may need a forward reference at the next run's first PTS.
+      // Keep that packet in decode order, fitting it into the last display interval.
+      const spill = r.frames.filter((f) => f.t >= r.stop - 0.000001).sort((a, b) => a.t - b.t)
+      const times = new Map<Frame, number>()
+      if (spill.length && r !== plan.runs.at(-1)) {
+        const last = r.frames.reduce((t, f) => (f.t < r.stop - 0.000001 ? Math.max(t, f.t) : t), -Infinity)
+        const step = (r.stop - last) / (spill.length + 1)
+        if (!Number.isFinite(step) || step < 0.001) return null
+        spill.forEach((f, i) => times.set(f, last + (i + 1) * step))
+      }
+      for (const f of r.frames) {
+        const t = times.get(f) ?? f.t
+        entries.push({
+          packet: f.packet,
+          outT: r.outOffset + (t - r.start),
+          dur: Math.max(0, Math.min(r.stop - t, f.packet.duration)),
+          ps,
+        })
+      }
+    }
+    const headerConfig: VideoDecoderConfig = {
+      ...plan.bestV.config,
+      codec: plan.bestV.config.codec.replace(/^avc1\./i, 'avc3.'),
+    }
+    return {
+      v: { codec: 'avc' as VideoCodec, config: headerConfig },
+      entries,
+    }
+  }
+  private async muxAudioSlices(
+    audio: ReturnType<Ring['selectExportRuns']>['audio'],
+    totalDuration: number,
+    signal?: AbortSignal,
+  ) {
+    // Split audio into contiguous runs with identical decoder config on the exact
+    // output timeline (outT) so mixed-config Twitch audio decodes cleanly with zero drift.
+    const runs: { a: A; frames: typeof audio; offset: number; duration: number }[] = []
+    for (const s of audio) {
+      const prev = runs.at(-1)
+      if (!prev || !compatible(prev.a, s.a)) {
+        const offset = runs.length === 0 ? 0 : Math.max(0, s.outT)
+        runs.push({
+          a: s.a,
+          frames: [s],
+          offset,
+          duration: Math.max(0.02, Math.min(totalDuration, s.outT + s.dur) - offset),
+        })
+      } else {
+        prev.frames.push(s)
+        prev.duration = Math.max(prev.duration, Math.min(totalDuration, s.outT + s.dur) - prev.offset)
+      }
+    }
+    const slices: { blob: Blob; offset: number; duration: number }[] = []
+    for (let i = 0; i < runs.length; i++) {
+      const run = runs[i]
+      const nextOffset = i + 1 < runs.length ? runs[i + 1].offset : totalDuration
+      const duration = Math.max(0.02, Math.min(run.duration, nextOffset - run.offset))
+      const sound = new EncodedAudioPacketSource(run.a.codec)
+      const { output, finish } = mp4Output(false, duration <= 120)
+      output.addAudioTrack(sound)
+      await output.start()
+      let first = true
+      for (const frame of run.frames) {
+        signal?.throwIfAborted()
+        const ts = Math.max(0, frame.outT - run.offset)
+        await sound.add(
+          frame.packet.clone({ timestamp: ts, duration: frame.dur }),
+          first ? { decoderConfig: run.a.config } : undefined,
+        )
+        first = false
+      }
+      sound.close()
+      slices.push({ blob: await finish(), offset: run.offset, duration })
+    }
+    return slices
+  }
+  // Single unified lossless MP4 muxer for single-quality clips, Save All, and Fast Mode avc3
+  // stitches. Accepts live MessagePort-streamed audio (AudioStreamReader), an audio Blob, or
+  // raw Ring audio packets.
+  private async muxLossless(
+    v: V,
+    entries: { packet: EncodedPacket; outT: number; dur: number; ps?: Uint8Array }[],
+    rawAudio: ReturnType<Ring['selectExportRuns']>['audio'],
+    firstA: A | undefined,
+    totalDuration: number,
+    audioInput: Blob | AudioStreamReader | null,
+    onProgress?: (progress: number) => void,
+    isCanceled?: () => boolean,
+    signal?: AbortSignal,
+  ) {
+    const checkCancel = () => {
+      if (signal?.aborted || isCanceled?.()) throw Error('Save canceled.')
+    }
+    const stampVideo = (e: { packet: EncodedPacket; outT: number; dur: number; ps?: Uint8Array }) => {
+      const data =
+        e.ps && e.ps.length > 0 && e.packet.type === 'key' && !hasInBandSps(e.packet.data)
+          ? prependParameterSets(e.ps, e.packet.data)
+          : undefined
+      return e.packet.clone({
+        timestamp: e.outT,
+        duration: e.dur,
+        ...(data ? { data } : {}),
+      })
+    }
+
+    if (audioInput instanceof AudioStreamReader) {
+      let aIter: AsyncIterator<EncodedPacket, void, unknown> | undefined
+      try {
+        const meta = await audioInput.waitMeta(signal)
+        if (!meta) throw Error('Processed audio missing')
+        checkCancel()
+        const picture = new EncodedVideoPacketSource(v.codec)
+        const sound = meta ? new EncodedAudioPacketSource(meta.codec) : undefined
+        const { output, finish } = mp4Output(false, totalDuration <= 120)
+        output.addVideoTrack(picture)
+        if (sound) output.addAudioTrack(sound)
+        await output.start()
+
+        aIter = sound ? audioInput.packets(signal)[Symbol.asyncIterator]() : undefined
+        let aNext = aIter ? await aIter.next() : { done: true as const, value: undefined }
+        let i = 0
+        let aFirst = true
+        const total = Math.max(1, entries.length)
+        let lastReport = 0
+        let steps = 0
+        while (i < entries.length || !aNext.done) {
+          if ((steps++ & 255) === 0) {
+            checkCancel()
+            if (onProgress) {
+              const now = performance.now()
+              if (now - lastReport >= 80) {
+                lastReport = now
+                onProgress(Math.min(0.99, i / total))
+              }
+            }
+          }
+          const vTs = i < entries.length ? entries[i].outT : Infinity
+          const aTs = !aNext.done ? aNext.value.timestamp : Infinity
+          if (i < entries.length && vTs <= aTs) {
+            await picture.add(stampVideo(entries[i]), i ? undefined : { decoderConfig: v.config })
+            i++
+          } else if (!aNext.done && sound && meta) {
+            await sound.add(aNext.value, aFirst ? { decoderConfig: meta.decoderConfig } : undefined)
+            aFirst = false
+            aNext = await aIter!.next()
+          }
+        }
+        checkCancel()
+        picture.close()
+        sound?.close()
+        const blob = await finish()
+        onProgress?.(1)
+        return blob
+      } finally {
+        try {
+          await aIter?.return?.()
+        } catch {
+          /* Iterator already closed. */
+        }
+        audioInput.close()
+      }
+    }
+
+    if (audioInput instanceof Blob) {
+      const source =
+        audioInput.size <= 96 * 1024 * 1024
+          ? new BufferSource(await audioInput.arrayBuffer())
+          : new BlobSource(audioInput, { maxCacheSize: 32 * 1024 * 1024 })
+      const ffzInput = new Input({ source, formats: [MP4] })
+      let aIter: AsyncIterator<EncodedPacket, void, unknown> | undefined
+      try {
+        const ffzTrack = await ffzInput.getPrimaryAudioTrack()
+        const ffzCodec = ffzTrack ? await ffzTrack.getCodec() : null
+        const ffzConfig = ffzTrack ? await ffzTrack.getDecoderConfig() : null
+        if (!ffzTrack || !ffzCodec || !ffzConfig) throw Error('Processed audio unavailable')
+
+        const picture = new EncodedVideoPacketSource(v.codec)
+        const sound = new EncodedAudioPacketSource(ffzCodec)
+        const { output, finish } = mp4Output(false, totalDuration <= 120)
+        output.addVideoTrack(picture)
+        output.addAudioTrack(sound)
+        await output.start()
+
+        aIter = new EncodedPacketSink(ffzTrack).packets()[Symbol.asyncIterator]()
+        let aNext = await aIter.next()
+        let i = 0
+        let aFirst = true
+        const total = Math.max(1, entries.length)
+        let lastReport = 0
+        let steps = 0
+        while (i < entries.length || !aNext.done) {
+          if ((steps++ & 255) === 0) {
+            checkCancel()
+            if (onProgress) {
+              const now = performance.now()
+              if (now - lastReport >= 80) {
+                lastReport = now
+                onProgress(Math.min(0.99, i / total))
+              }
+            }
+          }
+          const vTs = i < entries.length ? entries[i].outT : Infinity
+          const aTs = !aNext.done ? aNext.value.timestamp : Infinity
+          if (i < entries.length && vTs <= aTs) {
+            await picture.add(stampVideo(entries[i]), i ? undefined : { decoderConfig: v.config })
+            i++
+          } else if (!aNext.done) {
+            await sound.add(aNext.value, aFirst ? { decoderConfig: ffzConfig } : undefined)
+            aFirst = false
+            aNext = await aIter.next()
+          }
+        }
+        checkCancel()
+        picture.close()
+        sound.close()
+        const blob = await finish()
+        onProgress?.(1)
+        return blob
+      } finally {
+        try {
+          await aIter?.return?.()
+        } catch {
+          /* Iterator already closed. */
+        }
+        ffzInput.dispose()
+      }
+    }
+
+    const picture = new EncodedVideoPacketSource(v.codec)
+    if (firstA && rawAudio.some((s) => !compatible(firstA, s.a)))
+      throw Error('Audio format changed. Cannot copy mixed audio without conversion.')
+    const sound = firstA ? new EncodedAudioPacketSource(firstA.codec) : undefined
+    const { output, finish } = mp4Output(false, totalDuration <= 120)
+    output.addVideoTrack(picture)
+    if (sound) output.addAudioTrack(sound)
+    await output.start()
+    let i = 0,
+      j = 0
+    const total = Math.max(1, entries.length + rawAudio.length)
+    let lastReport = 0
+    while (i < entries.length || j < rawAudio.length) {
+      if (((i + j) & 255) === 0) {
+        checkCancel()
+        if (onProgress) {
+          const now = performance.now()
+          if (now - lastReport >= 80) {
+            lastReport = now
+            onProgress(Math.min(0.99, (i + j) / total))
+          }
+        }
+      }
+      if (i < entries.length && (j === rawAudio.length || entries[i].outT <= rawAudio[j].outT)) {
+        await picture.add(stampVideo(entries[i]), i ? undefined : { decoderConfig: v.config })
+        i++
+      } else {
+        const s = rawAudio[j]
+        if (sound && firstA && compatible(firstA, s.a)) {
+          await sound.add(
+            s.packet.clone({ timestamp: s.outT, duration: s.dur }),
+            j ? undefined : { decoderConfig: firstA.config },
+          )
+        }
+        j++
+      }
+    }
+    checkCancel()
+    picture.close()
+    sound?.close()
+    const blob = await finish()
+    onProgress?.(1)
+    return blob
+  }
+  // Freeze one timeline per request. Retries share the same immutable packet references.
+  prepareAudioExport(
+    from: number,
+    to: number,
+    alignStart: boolean,
+    fastMode: boolean,
+    mode: 'clip' | 'all',
+    hasProfile = true,
+    signal?: AbortSignal,
+  ) {
+    const plan = this.selectExportRuns(from, to, alignStart)
+    const single = plan.runs[0]
+    const mixed = plan.runs.length > 1
+    const stitch = fastMode && mixed ? this.buildAvc3Plan(plan) : null
+    const clean = single.v.codec === 'avc' && plan.preroll < 0.04
+    const reencode = mixed ? !stitch : mode === 'clip' && !fastMode && !clean
+    if (
+      reencode &&
+      (typeof VideoDecoder === 'undefined' ||
+        typeof VideoEncoder === 'undefined' ||
+        typeof VideoFrame === 'undefined')
+    )
+      return null
+
+    const needsNormalize = !plan.audioConsistent
+    const audioSlicesPromise =
+      (hasProfile || needsNormalize) && plan.firstA
+        ? this.muxAudioSlices(plan.audio, plan.totalDuration, signal)
+        : Promise.resolve([])
+    const entries = reencode
+      ? []
+      : (stitch?.entries ??
+        single.frames.map((f) => ({
+          packet: f.packet,
+          outT: f.t - single.start,
+          dur: Math.max(0, Math.min(single.stop - f.t, f.packet.duration)),
+        })))
+    return {
+      audioSlicesPromise,
+      needsNormalize,
+      reencode,
+      meta: {
+        start: plan.start,
+        end: plan.stop,
+        quality: plan.quality,
+        codec: plan.codec,
+        preroll: plan.preroll,
+        audio: !!plan.firstA,
+        gaps: plan.gaps,
+        segCount: plan.segCount,
+      },
+      finalize: async (
+        audioInput: Blob | AudioStreamReader | null,
+        onProgress?: (p: number) => void,
+        isCanceled?: () => boolean,
+        signal?: AbortSignal,
+      ) => {
+        if (needsNormalize && !audioInput) throw Error('Audio conversion required for this selection.')
+        if (reencode)
+          return transcodeFromRing(
+            plan.runs,
+            plan.audio,
+            plan.audioConsistent,
+            plan.totalDuration,
+            audioInput,
+            onProgress,
+            isCanceled,
+            signal,
+          )
+        return this.muxLossless(
+          stitch?.v ?? single.v,
+          entries,
+          plan.audio,
+          plan.firstA,
+          plan.totalDuration,
+          audioInput,
+          onProgress,
+          isCanceled,
+          signal,
+        )
+      },
+    }
+  }
+  async renderSegments(
+    from: number,
+    to: number,
+    alignStart = false,
+    onProgress?: (progress: number) => void,
+    isCanceled?: () => boolean,
+    fastStitch = false,
+    signal?: AbortSignal,
+  ): Promise<Result[]> {
+    const plan = this.selectExportRuns(from, to, alignStart)
+    if (!plan.audioConsistent)
+      throw Error('Audio format changed. This browser cannot convert this selection safely.')
+    if (plan.runs.length === 1) {
+      const r = plan.runs[0]
+      const entries = r.frames.map((f) => ({
+        packet: f.packet,
+        outT: f.t - r.start,
+        dur: Math.max(0, Math.min(r.stop - f.t, f.packet.duration)),
+      }))
+      const blob = await this.muxLossless(
+        r.v,
+        entries,
+        plan.audio,
+        plan.firstA,
+        plan.totalDuration,
+        null,
+        onProgress,
+        isCanceled,
+        signal,
+      )
+      return [
+        {
+          codec: r.v.codec,
+          preroll: plan.preroll,
+          blob,
+          start: plan.start,
+          end: plan.stop,
+          quality: plan.quality,
+          audio: !!plan.firstA,
+          gaps: plan.gaps,
+        },
+      ]
+    }
+    if (fastStitch) {
+      const avc3 = this.buildAvc3Plan(plan)
+      if (avc3) {
+        const blob = await this.muxLossless(
+          avc3.v,
+          avc3.entries,
+          plan.audio,
+          plan.firstA,
+          plan.totalDuration,
+          null,
+          onProgress,
+          isCanceled,
+          signal,
+        )
+        return [
+          {
+            codec: 'avc',
+            preroll: plan.preroll,
+            blob,
+            start: plan.start,
+            end: plan.stop,
+            quality: plan.quality,
+            audio: !!plan.firstA,
+            gaps: plan.gaps,
+          },
+        ]
+      }
+    }
     const results: Result[] = []
-    let cursor = start
-    for (let i = 0; i < points.length - 1; i++) {
-      const a = Math.max(cursor, points[i]),
-        b = points[i + 1]
-      if (b - a < 0.06) continue
-      const r = await this.render(a, b, b - 0.001, 'clip', alignStart && i === 0)
-      results.push(r)
-      cursor = r.end
+    for (let i = 0; i < plan.runs.length; i++) {
+      if (signal?.aborted || isCanceled?.()) throw Error('Save canceled.')
+      const r = plan.runs[i]
+      const segDur = Math.max(0.001, r.stop - r.start)
+      const segStartFrac = r.outOffset / plan.totalDuration
+      const segWeight = segDur / plan.totalDuration
+      const segProgress = onProgress
+        ? (p: number) => onProgress(Math.min(0.99, segStartFrac + p * segWeight))
+        : undefined
+      const runAudio = plan.audio
+        .filter((a) => a.outT >= r.outOffset - 0.000001 && a.outT < r.outOffset + segDur - 0.000001)
+        .map((a) => ({ ...a, outT: a.outT - r.outOffset }))
+      const entries = r.frames.map((f) => ({
+        packet: f.packet,
+        outT: f.t - r.start,
+        dur: Math.max(0, Math.min(r.stop - f.t, f.packet.duration)),
+      }))
+      const blob = await this.muxLossless(
+        r.v,
+        entries,
+        runAudio,
+        runAudio[0]?.a,
+        segDur,
+        null,
+        segProgress,
+        isCanceled,
+        signal,
+      )
+      results.push({
+        codec: r.v.codec,
+        preroll: Math.max(0, r.start - r.decodeStart),
+        blob,
+        start: r.start,
+        end: r.stop,
+        quality: r.quality,
+        audio: runAudio.length > 0,
+        gaps: r.gaps,
+      })
     }
     if (!results.length) throw Error('Wait for a little more video.')
+    onProgress?.(1)
     return results
   }
 }

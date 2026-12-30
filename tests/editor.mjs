@@ -513,6 +513,54 @@ async function exercise() {
   const seconds = (t) => t.split(':').reduce((n, v) => n * 60 + Number(v), 0)
   const [from, to] = final.split(' – ').map(seconds)
   assert(from > 0 && to > start.end)
+  // Verify minimized Saving bar + Cancel confirmation prompt ("Are you sure you wish to cancel? All saving progress will be lost.")
+  const worker = ctx.serviceWorkers().find((w) => w.url().includes(id))
+  await worker.evaluate(() => {
+    self.__origDownload = chrome.downloads.download
+    self.__releaseDownload = null
+    chrome.downloads.download = async () => {
+      await new Promise((resolve) => {
+        self.__releaseDownload = resolve
+      })
+      throw Error('Canceled during test')
+    }
+  })
+  await click('[data-cmd=export]')
+  // Wait for minimized Saving bar to appear while export is in flight
+  for (let i = 0; i < 40 && (await read('.save-bar', 'el.hidden')); i++) await sleep(50)
+  assert.equal(await read('.save-bar', 'el.hidden'), false, 'Minimized Saving bar should appear when saving')
+  assert.equal(await read('.dock', 'el.classList.contains("exporting")'), true)
+  assert.equal((await rect('.editor')).width, 0, 'Clipping interface should minimize while saving')
+  assert.equal((await rect('.transport')).width, 0, 'Transport bar should hide while saving')
+  assert.equal((await rect('.save-progress')).width > 80, true, 'Saving progress bar should be visible')
+  assert.equal(await read('#replay', '!!el'), false, 'Replay overlay should revert to live stream while saving')
+  assert.deepEqual(await liveAudio(), [changed / 100, false], 'Live stream audio should be active while saving')
+  await shot('clip-saving')
+  await click('[data-cmd=cancelSave]')
+  assert.equal(await read('.confirm-backdrop', 'el.hidden'), false, 'Cancel button should open confirmation prompt')
+  assert.equal(
+    await read('.confirm-card p', 'el.textContent'),
+    'Are you sure you wish to cancel? All saving progress will be lost.',
+  )
+  await shot('clip-cancel-confirm')
+  await click('[data-cmd=dismissCancelSave]')
+  assert.equal(await read('.confirm-backdrop', 'el.hidden'), true, 'Keep saving should dismiss confirmation prompt')
+  assert.equal(await read('.save-bar', 'el.hidden'), false, 'Saving bar should stay visible after dismissing cancel')
+  await click('[data-cmd=cancelSave]')
+  await click('[data-cmd=confirmCancelSave]')
+  assert.equal(await read('.confirm-backdrop', 'el.hidden'), true)
+  assert.equal(await read('.save-bar', 'el.hidden'), true, 'Confirming cancel should close saving bar')
+  assert((await rect('.editor')).width > 200, 'Confirming cancel should restore clipping editor with selection intact')
+  assert.equal(await read('#span', 'el.textContent'), final)
+  await worker.evaluate(() => {
+    chrome.downloads.download = self.__origDownload
+    if (self.__releaseDownload) {
+      self.__releaseDownload()
+      self.__releaseDownload = null
+    }
+  })
+  await sleep(100)
+  // Now test actual Normal Mode save completes cleanly
   await click('[data-cmd=export]')
   await until((s) => !s.editing)
   assert.deepEqual(await liveAudio(), [changed / 100, false])
@@ -527,6 +575,24 @@ async function exercise() {
   if (ffz) for (const track of streams) assert(Math.abs(Number(track.duration) - duration) < 0.1)
   assert(Math.abs(duration - (to - from)) < 0.15)
   console.log('Export duration', duration)
+  // Also test Fast Mode export skips re-rendering and reports Fast mode
+  await menu.locator('[data-key=fastMode]').check()
+  await sleep(250)
+  await a.bringToFront()
+  await a.keyboard.press('Shift+C')
+  await until((s) => s.editing)
+  await sleep(300)
+  await click('[data-cmd=export]')
+  await until((s) => !s.editing)
+  const fastToast = await read('.toast', 'el.textContent')
+  assert(fastToast.includes('Clip saved') && fastToast.includes('Fast mode'), 'Expected Fast mode toast, got: ' + fastToast)
+  const fastDownloads = await exportsForTest(menu)
+  assert.equal(fastDownloads.length, 2)
+  assert(inspectExport(fastDownloads[1]).duration > 0.5)
+  await menu.locator('[data-key=fastMode]').uncheck()
+  await sleep(200)
+  await a.bringToFront()
+  console.log('Minimized Saving bar, cancel confirmation prompt, and Fast Mode export passed')
   await a.keyboard.press('Shift+J')
   await until((s) => s.replay)
   assert.deepEqual(await speed(10), [10, 10])

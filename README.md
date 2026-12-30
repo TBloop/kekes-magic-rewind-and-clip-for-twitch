@@ -7,7 +7,7 @@ Rewind live Twitch streams, replay missed moments, and save MP4 clips locally wi
 ## Features
 
 - **Instant replay:** Rewind, skip ahead, catch up at up to 10× speed, or jump back to live.
-- **Instant full-buffer save (`Shift+S`):** Click **Save All** in the clip editor or Settings popup (or press `Shift+S` anytime) to auto-save the entire buffered history straight to Downloads as a keyframe-aligned lossless MP4 (stitching automatically if a quality change occurred, and applying FFZ audio compression if enabled).
+- **Save All (`Shift+S`)** saves the buffered history to Downloads, starting at an available keyframe. A steady stream usually saves quickly. In Normal mode a quality change can require converting the entire recording. Fast Mode can copy compatible H.264 video across switches, but some players may stutter at a switch or show extra frames at a cut.
 - **In-player clip editor:** Click the purple rewind icon beside Twitch’s Clip button (or press `Shift+C`). A gold marker marks where you opened the editor; drag the purple handles to trim, preview on a loop, and click **Save clip** to export an MP4.
 - **Customizable buffer:** 2 minutes by default (configurable from 5 seconds up to 2 hours, with quick presets or a custom time in seconds, minutes, or hours), with automatic, channel-specific, or manual recording.
 - **FFZ audio compressor support:** Optionally applies your active FrankerFaceZ compressor settings to clip previews and exports.
@@ -35,7 +35,9 @@ Shortcuts only work inside a focused Twitch tab and are ignored while typing in 
 
 ## Memory usage
 
-Rewind buffers follow your chosen rewind duration directly with no forced cap. Settings displays both per-stream RAM estimates (based on your configured bitrate) and your **Actual Current RAM Usage** summed across all active Twitch tabs. Selecting a 1-hour or longer buffer warns you before applying when it would use significant RAM (on Chromium, whenever it exceeds 10% of physical RAM; on Firefox, on every 1+ hour selection).
+Settings estimates RAM per stream from your chosen bitrate. **Buffered media** counts the recorded media bytes across tabs. The browser also uses memory for playback, editing and exporting. The editor can hold up to two extra minutes of history beyond your rewind window. An older selection can expire while you edit.
+
+For windows of an hour or longer, Chromium warns if the estimated buffers across active tabs exceed 10% of physical RAM. Firefox warns for every selection of an hour or longer.
 
 ## Install
 

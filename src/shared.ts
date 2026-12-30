@@ -14,6 +14,7 @@ export const defaults = {
   windowUnit: 1,
   kbps: 6000,
   ffz: true,
+  fastMode: false,
   step: 5,
   auto: 'all',
   channels: '',
@@ -48,6 +49,8 @@ export type Status = Stats & {
   active: boolean
   replay: boolean
   editing: boolean
+  target?: string
+  exporting?: boolean
 }
 export type Meta = { channel: string; title: string; category: string }
 export type Compression = {
@@ -63,11 +66,37 @@ export type Result = {
   audioWarning?: string
   blob: Blob
   mime?: string
+  codec?: string
+  preroll?: number
   start: number
   end: number
   quality: string
   audio: boolean
   gaps: number
+}
+export type ExportRequest = {
+  from: number
+  to: number
+  alignStart: boolean
+  fastMode: boolean
+  mode: 'clip' | 'all'
+  profile?: Compression
+  meta: Meta
+  recorded: number
+  saveAs: boolean
+  origin?: number
+}
+export type ExportSummary = {
+  downloadId: number
+  start: number
+  end: number
+  quality: string
+  size: number
+  audio: boolean
+  gaps: number
+  processed: boolean
+  audioWarning: string
+  reencoded: boolean
 }
 export type Raw = {
   type: 'data'

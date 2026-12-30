@@ -5,6 +5,8 @@ import {
   enabled,
   request,
   message,
+  type ExportRequest,
+  type ExportSummary,
   type Prefs,
   type Raw,
   type Result,
@@ -23,7 +25,11 @@ export function findPlayer() {
 }
 
 type Info = { url: string; key: string; bytes: Uint8Array; offset: number }
-type Pending = { resolve: (v: any) => void; reject: (e: Error) => void }
+type Pending = {
+  resolve: (v: any) => void
+  reject: (e: Error) => void
+  onProgress?: (progress: number, stage?: string) => void
+}
 export class Capture {
   p: Prefs = defaults
   channel = ''
@@ -163,6 +169,10 @@ export class Capture {
         if (port !== this.port) return
         if (m.id) {
           const job = this.jobs.get(m.id)
+          if (typeof m.progress === 'number') {
+            job?.onProgress?.(m.progress, typeof m.stage === 'string' ? m.stage : undefined)
+            return
+          }
           this.jobs.delete(m.id)
           if (m.error) job?.reject(Error(m.error))
           else job?.resolve(m.result)
@@ -293,11 +303,7 @@ export class Capture {
       editing: this.editingFrom != null,
       start: Math.min(
         end,
-        Math.max(
-          this.editingFrom ?? 0,
-          this.stats.start,
-          this.editingFrom == null ? end - this.p.window : 0,
-        ),
+        Math.max(this.editingFrom ?? 0, this.stats.start, this.editingFrom == null ? end - this.p.window : 0),
       ),
       end,
       active: this.active,
@@ -315,12 +321,65 @@ export class Capture {
       this.port.postMessage({ type: 'render', from, to, id, anchor, kind })
     })
   }
-  renderSegments(from: number, to: number, alignStart = false) {
-    return new Promise<Result[]>((resolve, reject) => {
-      if (!this.port || !this.stats.end || to <= from) return reject(Error('Waiting for buffered video…'))
+  preview(from: number, to: number, profile: ExportRequest['profile'], signal: AbortSignal) {
+    return this.runJob<Result>(
+      'preview-job',
+      { from, to, profile, alignStart: false, fastMode: true, mode: 'clip' },
+      undefined,
+      signal,
+    )
+  }
+  exportMedia(
+    request: ExportRequest,
+    onProgress: (stage: string, progress: number) => void,
+    signal: AbortSignal,
+  ) {
+    return this.runJob<ExportSummary>('export-job', request, onProgress, signal)
+  }
+  private runJob<T>(
+    type: 'preview-job' | 'export-job',
+    request: Omit<ExportRequest, 'recorded' | 'meta' | 'saveAs'>,
+    onProgress: ((stage: string, progress: number) => void) | undefined,
+    signal: AbortSignal,
+  ) {
+    let delivering = false
+    return new Promise<T>((resolve, reject) => {
+      if (signal?.aborted) return reject(Error('Save canceled.'))
+      if (!this.port || !this.stats.end || request.to <= request.from)
+        return reject(Error('Waiting for buffered video…'))
       const id = ++this.serial
-      this.jobs.set(id, { resolve, reject })
-      this.port.postMessage({ type: 'segments', from, to, alignStart, id })
+      const onAbort = () => {
+        this.port?.postMessage({ type: 'cancel-export-job', id })
+        if (delivering) return
+        const job = this.jobs.get(id)
+        if (job) {
+          this.jobs.delete(id)
+          job.reject(Error('Save canceled.'))
+        }
+      }
+      signal?.addEventListener('abort', onAbort, { once: true })
+      const cleanup = () => signal?.removeEventListener('abort', onAbort)
+      this.jobs.set(id, {
+        resolve: (v) => {
+          cleanup()
+          resolve(v)
+        },
+        reject: (e) => {
+          cleanup()
+          reject(e)
+        },
+        onProgress: (progress, stage) => {
+          delivering = stage === 'Finalizing…'
+          onProgress?.(stage || '', progress)
+        },
+      })
+      try {
+        this.port.postMessage({ type, id, request })
+      } catch (e) {
+        this.jobs.delete(id)
+        cleanup()
+        reject(e)
+      }
     })
   }
 }

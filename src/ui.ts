@@ -142,10 +142,28 @@ const optionNodes = (items: (string | number)[], value: unknown, names?: string[
     opt.selected = item === value
     return opt
   })
-const check = (key: string, name: string, value: boolean) => {
+const check = (key: string, name: string, value: boolean, help?: string) => {
   const input = el('input', { type: 'checkbox', 'data-key': key })
   input.checked = value
-  return el('label', { class: 'row' }, el('span', undefined, name), input)
+  if (!help) return el('label', { class: 'row' }, el('span', undefined, name), input)
+  const tip = el(
+    'span',
+    {
+      class: 'help-tip',
+      tabindex: 0,
+      role: 'note',
+      'aria-label': help,
+      title: help,
+    },
+    '?',
+    el('span', { class: 'help-bubble', role: 'tooltip' }, help),
+  )
+  tip.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    tip.focus()
+  })
+  return el('label', { class: 'row' }, el('span', { class: 'label-with-help' }, name, tip), input)
 }
 
 export async function settings(root: HTMLElement) {
@@ -156,7 +174,12 @@ export async function settings(root: HTMLElement) {
     return el('label', { class: 'block' }, label, input)
   }
   const select = (id: keyof Prefs, label: string, items: (string | number)[], names?: string[]) =>
-    el('label', { class: 'row' }, el('span', undefined, label), el('select', { 'data-key': id }, ...optionNodes(items, p[id], names)))
+    el(
+      'label',
+      { class: 'row' },
+      el('span', undefined, label),
+      el('select', { 'data-key': id }, ...optionNodes(items, p[id], names)),
+    )
   const kbpsInput = el('input', {
     'aria-label': 'Estimated bitrate in Kbps',
     type: 'number',
@@ -184,7 +207,11 @@ export async function settings(root: HTMLElement) {
       el(
         'div',
         { class: 'save-all-wrap', id: 'save-all-wrap', title: 'Checking active tab…' },
-        el('button', { type: 'button', class: 'wide save-all-btn', id: 'save-all', disabled: true }, 'Save All'),
+        el(
+          'button',
+          { type: 'button', class: 'wide save-all-btn', id: 'save-all', disabled: true },
+          'Save All',
+        ),
       ),
     ),
     el(
@@ -203,9 +230,7 @@ export async function settings(root: HTMLElement) {
               'data-seconds': s,
               class: s >= largeWindowSeconds ? 'large-window' : undefined,
               title:
-                s >= largeWindowSeconds
-                  ? 'This option can take several gigabytes of RAM per tab'
-                  : undefined,
+                s >= largeWindowSeconds ? 'This option can take several gigabytes of RAM per tab' : undefined,
             },
             el('span', { class: 'mark' }, icon('check')),
             el('small'),
@@ -251,7 +276,7 @@ export async function settings(root: HTMLElement) {
       el(
         'div',
         { class: 'row estimate actual-ram' },
-        el('span', undefined, 'Actual Current RAM Usage:'),
+        el('span', undefined, 'Buffered media:'),
         el('span', { id: 'actual-ram' }, '0 MB'),
       ),
     ),
@@ -259,10 +284,24 @@ export async function settings(root: HTMLElement) {
       'section',
       undefined,
       el('h2', undefined, 'Recording'),
-      select('auto', 'Start automatically', ['all', 'list', 'manual'], ['Every stream', 'Listed channels', 'Manual']),
-      el('div', { id: 'manual', hidden: true }, el('button', { type: 'button', class: 'wide', id: 'record' }, 'Start recording')),
+      select(
+        'auto',
+        'Start automatically',
+        ['all', 'list', 'manual'],
+        ['Every stream', 'Listed channels', 'Manual'],
+      ),
+      el(
+        'div',
+        { id: 'manual', hidden: true },
+        el('button', { type: 'button', class: 'wide', id: 'record' }, 'Start recording'),
+      ),
       el('div', { id: 'channels', hidden: true }, field('channels', 'Channels, separated by commas')),
-      select('ads', 'Detected ads', ['skip', 'include', 'split'], ['Skip & join', 'Include', 'Reset on return']),
+      select(
+        'ads',
+        'Detected ads',
+        ['skip', 'include', 'split'],
+        ['Skip & join', 'Include', 'Reset on return'],
+      ),
     ),
     el(
       'section',
@@ -276,8 +315,18 @@ export async function settings(root: HTMLElement) {
       'section',
       undefined,
       el('h2', undefined, 'Save clips'),
+      check(
+        'fastMode',
+        'Fast Mode',
+        p.fastMode,
+        'Copies video across compatible H.264 quality changes. Some players may stutter at switches or show extra frames at a trim. Other formats may still need conversion.',
+      ),
       check('ffz', 'Use FFZ compressor for clips', p.ffz),
-      el('p', undefined, 'When the stream’s FFZ compressor is on, apply its compression and gain to the preview and saved MP4.'),
+      el(
+        'p',
+        undefined,
+        'When the stream’s FFZ compressor is on, apply its compression and gain to the preview and saved MP4.',
+      ),
       el(
         'details',
         undefined,
@@ -290,7 +339,11 @@ export async function settings(root: HTMLElement) {
       'section',
       undefined,
       el('h2', undefined, 'Keyboard shortcuts'),
-      el('p', undefined, 'Shortcuts work in the focused Twitch tab. Click a shortcut to change it or press Backspace to clear it.'),
+      el(
+        'p',
+        undefined,
+        'Shortcuts work in the focused Twitch tab. Click a shortcut to change it or press Backspace to clear it.',
+      ),
       el('div', { class: 'keygrid' }, ...keygridChildren),
     ),
     el('div', { class: 'hint', role: 'status' }),
@@ -395,13 +448,18 @@ export async function settings(root: HTMLElement) {
     if (!__FIREFOX__) {
       info = (await request('memory').catch(() => undefined)) as Reading | undefined
     }
-    if (!exceedsRamThreshold(next, p.kbps, info)) return true
+    const usage = (await request('usage').catch(() => undefined)) as { tabs: number } | undefined
+    const count = Math.max(1, usage?.tabs ?? 1)
+    if (!exceedsRamThreshold(next, p.kbps * count, info)) return true
     const est = ram(next, p.kbps)
     const share =
       !__FIREFOX__ && info && Number.isFinite(info.capacity) && info.capacity > 0
         ? ` (~${ramSharePercent(next, p.kbps, info.capacity)}% of your ${formatSystemRam(info.capacity)} RAM)`
         : ''
     ramModalBody.textContent = `A ${duration(next)} rewind window uses roughly ${est} per open stream tab${share}. With multiple Twitch tabs open, this can use significant RAM.`
+    if (count > 1)
+      ramModalBody.textContent +=
+        ' Across ' + count + ' active players, that is about ' + ram(next, p.kbps * count) + '.'
     ramModal.hidden = false
     ramOk.focus()
     return new Promise<boolean>((resolve) => {
@@ -435,12 +493,14 @@ export async function settings(root: HTMLElement) {
   const saveAllBtn = root.querySelector<HTMLButtonElement>('#save-all')!
   let savingAll = false
   let saveAllTabId: number | undefined
+  let saveTarget: string | undefined
   const updateSaveAll = async () => {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
     const id = tab?.id
     const status: Status | undefined =
       id == null ? undefined : await chrome.tabs.sendMessage(id, { op: 'status' }).catch(() => undefined)
     saveAllTabId = id
+    saveTarget = status?.target
     if (!status?.channel) {
       const ch = tab?.url ? channelAt(tab.url) : ''
       saveAllBtn.disabled = true
@@ -476,8 +536,8 @@ export async function settings(root: HTMLElement) {
       return
     }
     const dur = hms(buffered)
-    saveAllBtn.disabled = savingAll
-    saveAllBtn.textContent = savingAll ? 'Saving All…' : 'Save All ' + dur
+    saveAllBtn.disabled = savingAll || !!status.exporting
+    saveAllBtn.textContent = savingAll || status.exporting ? 'Saving All…' : 'Save All ' + dur
     saveAllWrap.title = `Save entire ${dur} buffer from ${status.channel} to Downloads${p.keys.saveAll ? ' (' + p.keys.saveAll + ')' : ''}`
   }
   saveAllBtn.onclick = async () => {
@@ -489,8 +549,9 @@ export async function settings(root: HTMLElement) {
       const res: { message?: string } | undefined = await chrome.tabs.sendMessage(saveAllTabId, {
         op: 'action',
         command: 'saveAll',
+        target: saveTarget,
       })
-      say(res?.message || 'Full buffer saved to Downloads')
+      say(res?.message || 'Unable to confirm the save.')
     } catch (e) {
       say(message(e))
     } finally {
@@ -510,7 +571,7 @@ export async function settings(root: HTMLElement) {
       : 'Open a Twitch channel to record'
     record.onclick = async () => {
       if (id == null || !status?.channel) return
-      await chrome.tabs.sendMessage(id, { op: 'action', command: 'toggle' })
+      await chrome.tabs.sendMessage(id, { op: 'action', command: 'toggle', target: status.target })
       await manual()
       void updateSaveAll()
     }
@@ -566,24 +627,15 @@ export async function settings(root: HTMLElement) {
   seconds.oninput = () => {
     updateCustomRam()
     showTime(p.window, true)
-    const next = parseCustomSeconds()
-    if (next === undefined) {
-      markEmptyCustom(true)
-      return
-    }
-    if (next >= largeWindowSeconds) {
-      markEmptyCustom(!p.customWindow)
-      return
-    }
-    p.window = next
-    p.customWindow = true
-    p.windowUnit = unitSeconds()
-    committedUnit = String(p.windowUnit)
-    markEmptyCustom(false)
-    void chrome.storage.local.set({ settings: p })
+    // Do not prune a recording while the viewer is still typing a longer time.
+    markEmptyCustom(!seconds.value)
   }
   seconds.onkeydown = (e) => {
-    if (e.key === 'Enter') {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      markEmptyCustom(false)
+      sync()
+    } else if (e.key === 'Enter') {
       e.preventDefault()
       seconds.blur()
     }

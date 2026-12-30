@@ -1,4 +1,4 @@
-import { request, type Compression, type Result } from './shared'
+import type { Compression, Result } from './shared'
 import type { Capture } from './capture'
 import type { Range } from './range'
 
@@ -46,8 +46,9 @@ export function ffz(video?: HTMLVideoElement) {
 }
 
 export class ClipRender {
-  private cache?: { key: string; result: Promise<Result> }
+  private cache?: { controller: AbortController; key: string; result: Promise<Result> }
   clear() {
+    this.cache?.controller.abort()
     this.cache = undefined
   }
   get(capture: Capture, range: Range) {
@@ -55,21 +56,10 @@ export class ClipRender {
     const profile = capture.p.ffz ? ffz(capture.video) : undefined
     const key = JSON.stringify([from, to, profile])
     if (this.cache?.key === key) return this.cache.result
-    const result = capture.render(from, to).then(async (raw) => {
-      if (!profile || !raw.audio) return raw
-      try {
-        const blob: Blob = await request('compress', {
-          profile,
-          blob: raw.blob,
-          duration: raw.end - raw.start,
-        })
-        if (!blob.size) throw Error('Empty audio export')
-        return { ...raw, blob, processed: true }
-      } catch {
-        return { ...raw, audioWarning: 'FFZ processing unavailable · original audio' }
-      }
-    })
-    this.cache = { key, result }
+    this.clear()
+    const controller = new AbortController()
+    const result = capture.preview(from, to, profile, controller.signal)
+    this.cache = { key, result, controller }
     result.catch(() => {
       if (this.cache?.result === result) this.clear()
     })

@@ -1,3 +1,4 @@
+import { writeDownload, watchDownloads } from './download'
 import { defaults, filename, message, prefs, type Status } from './shared'
 
 chrome.runtime.onConnect.addListener((port) => {
@@ -26,22 +27,23 @@ async function readMemory() {
 }
 
 let opening: Promise<void> | undefined
-async function prepare() {
-  if (
-    (await chrome.runtime.getContexts({ contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT] }))
-      .length
-  )
-    return
-  return (opening ??= chrome.offscreen
-    .createDocument({
+function prepare() {
+  // A new context can be visible before its listener is ready. All simultaneous
+  // connections must wait for the same document creation, including the lookup.
+  return (opening ??= (async () => {
+    const contexts = await chrome.runtime.getContexts({
+      contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
+    })
+    if (contexts.length) return
+    await chrome.offscreen.createDocument({
       url: 'offscreen.html',
       reasons: [chrome.offscreen.Reason.BLOBS, chrome.offscreen.Reason.WORKERS],
       justification:
         'Keep rolling stream buffers in dedicated workers and create local replay download URLs.',
     })
-    .finally(() => {
-      opening = undefined
-    }))
+  })().finally(() => {
+    opening = undefined
+  }))
 }
 async function release(url: string) {
   await chrome.runtime.sendMessage({ to: 'offscreen', release: url }).catch(() => {})
@@ -54,48 +56,25 @@ async function finish(id: number) {
     await chrome.storage.session.remove(key)
   }
 }
-// Only an in-flight download needs a URL. Keep no saved clips or download history.
-const pending = new Map<number, (state: string) => void>()
-function settle(id: number, state: string) {
-  const resolve = pending.get(id)
-  if (resolve) resolve(state)
-  else void finish(id) // The service worker may have restarted during export.
+watchDownloads((id) => void finish(id))
+const deliveries = new Map<string, AbortController>()
+async function downloadUrl(name: string, url: string, saveAs = true, signal?: AbortSignal) {
+  let key: string | undefined
+  try {
+    return await writeDownload(name, url, saveAs, signal, async (id) => {
+      key = 'export-' + id
+      await chrome.storage.session.set({ [key]: url })
+    })
+  } finally {
+    if (key) await chrome.storage.session.remove(key).catch(() => {})
+    await release(url)
+  }
 }
-chrome.downloads.onChanged.addListener(({ id, state }) => {
-  if (state?.current === 'complete' || state?.current === 'interrupted') settle(id, state.current)
-})
-chrome.downloads.onErased.addListener((id) => settle(id, 'interrupted'))
-
 async function download(name: string, blob: Blob, saveAs = true) {
   await prepare()
   const { url, error } = await chrome.runtime.sendMessage({ to: 'offscreen', blob })
   if (!url) throw Error(error || 'Could not create download.')
-  let id: number | undefined
-  try {
-    const downloadId = await chrome.downloads.download({
-      url,
-      filename: name,
-      conflictAction: 'uniquify',
-      saveAs,
-    })
-    id = downloadId
-    const done = new Promise<string>((resolve) => pending.set(downloadId, resolve))
-    await chrome.storage.session.set({ ['export-' + id]: url })
-    // An export can finish before downloads.download returns its ID.
-    const [item] = await chrome.downloads.search({ id })
-    const state = item?.state === 'in_progress' ? await done : item?.state
-    if (state !== 'complete') throw Error('Save interrupted. Try again.')
-    return id
-  } catch (e) {
-    if (/cancel(l)?ed/i.test(message(e))) throw Error('Save canceled.')
-    throw e
-  } finally {
-    if (id !== undefined) {
-      pending.delete(id)
-      await chrome.storage.session.remove('export-' + id).catch(() => {})
-    }
-    await release(url)
-  }
+  return downloadUrl(name, url, saveAs)
 }
 
 async function streams() {
@@ -136,18 +115,6 @@ async function handle(m: any, sender?: chrome.runtime.MessageSender): Promise<un
       return prepare()
     case 'streams':
       return streams()
-    case 'compress': {
-      await prepare()
-      const response = await chrome.runtime.sendMessage({
-        to: 'offscreen',
-        type: 'compress',
-        blob: m.blob,
-        profile: m.profile,
-        duration: m.duration,
-      })
-      if (!response?.blob) throw Error(response?.error || 'Audio processing unavailable')
-      return response.blob
-    }
     case 'folder': {
       const [item] = await chrome.downloads.search({ id: m.id })
       if (!item?.exists || item.state !== 'complete' || item.byExtensionId !== chrome.runtime.id)
@@ -155,25 +122,35 @@ async function handle(m: any, sender?: chrome.runtime.MessageSender): Promise<un
       chrome.downloads.show(item.id)
       return
     }
-    case 'compatible': {
-      await prepare()
-      const response = await chrome.runtime.sendMessage({
-        to: 'offscreen',
-        type: 'compatible',
-        segments: m.segments,
-        jobId: m.jobId,
-        tabId: sender?.tab?.id,
-      })
-      if (!response?.blob) throw Error(response?.error || 'Compatible export unavailable')
-      return response
+    case 'relay-action': {
+      const tabId = sender?.tab?.id
+      if (tabId == null) return
+      const selected: Status | undefined = await chrome.tabs
+        .sendMessage(tabId, { op: 'status' })
+        .catch(() => undefined)
+      if (!selected?.target) return
+      return chrome.tabs
+        .sendMessage(tabId, { op: 'action', target: selected.target, command: m.command })
+        .catch(() => undefined)
     }
-    case 'cancel-compatible': {
-      return chrome.runtime.sendMessage({ to: 'offscreen', type: 'cancel-compatible', jobId: m.jobId }).catch(() => false)
-    }
-    case 'export-progress': {
-      if (m.tabId != null)
-        void chrome.tabs.sendMessage(m.tabId, { op: 'export-progress', progress: m.progress }).catch(() => {})
+    case 'cancel-download':
+      deliveries.get(m.url)?.abort()
       return
+    case 'download-url': {
+      const { meta, recorded, quality, url, saveAs = true } = m
+      if (typeof url !== 'string' || !url.startsWith('blob:')) throw Error('Could not create download.')
+      const controller = new AbortController()
+      deliveries.set(url, controller)
+      try {
+        return await downloadUrl(
+          filename(await prefs(), meta, recorded, quality),
+          url,
+          saveAs !== false,
+          controller.signal,
+        )
+      } finally {
+        deliveries.delete(url)
+      }
     }
     case 'export': {
       const { meta, recorded, quality, blob, saveAs = true } = m

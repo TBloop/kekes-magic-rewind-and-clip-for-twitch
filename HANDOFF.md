@@ -1,6 +1,6 @@
 # Start here · keke's Magic Rewind and Clip for Twitch
 
-**Current documented source** is 0.6.20. Check `git status --short --branch`, `git log -5 --oneline` and [the manifest](public/manifest.json) for newer work. A built ZIP, a loaded unpacked directory and a store release can all have different versions.
+**Current documented source** is 0.7.0. Check `git status --short --branch`, `git log -5 --oneline` and [the manifest](public/manifest.json) for newer work. A built ZIP, a loaded unpacked directory and a store release can all have different versions.
 
 Read the latest entry in the [change history](docs/history.md). Follow [the project instructions](AGENTS.md) when making changes. The owner wants the reasons for unusual behavior to survive changes of AI model.
 

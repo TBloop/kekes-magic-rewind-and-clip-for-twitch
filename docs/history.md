@@ -110,3 +110,11 @@ The first tracked source is 0.6.4. Earlier product decisions come from the owner
 - **Change.** Updated [AGENTS.md](../AGENTS.md), [HANDOFF.md](../HANDOFF.md) and the Gemini and Claude entry points. Future local version commits include preparing and verifying the Git-ignored Chromium `dist/` folder. The owner controls reload timing to preserve live rewind history.
 - **Verification.** The committed package and source manifest and the unpacked manifest all reported 0.6.20. All 23 unpacked files matched the staged Chromium build and release ZIP by hash.
 - **Status.** Documentation only. No version bump, Git hook, browser reload or publication.
+
+## 0.7.0 · Release the Save All and recording fixes
+
+- **Reason.** The owner requested a 0.7 release on GitHub and all three stores for the accumulated changes since 0.6.16. The last four stabilization versions were local.
+- **Change.** Set the [package](../package.json) and [extension manifest](../public/manifest.json) to 0.7.0 and updated the [handoff](../HANDOFF.md). This preserves the three-part version format in both browsers, the release tag and package names. The version bump itself leaves capture, exports, settings and permissions as tested in 0.6.20.
+- **Tradeoff.** Keep the [workflow](../.github/workflows/release.yml) opt-in for each store. Use the existing store integrations and check each result individually. A successful job can include skipped stores. GitHub release assets are a separate upload.
+- **Verification.** TypeScript, all 49 tests and both staged builds passed. In isolated profiles Brave passed Normal and Fast mixed exports, duplicate routing and delayed cancellation. Firefox passed playback, shortcuts and a decoded Save All with both tracks. SHA-256 checks matched all 23 Chromium files and 21 Firefox files across staging, unpacked builds and local ZIPs.
+- **Status at packaging.** Both packages are ready locally. Leave the unpacked browser reload to the owner to preserve live history. Track remote submissions separately from store approval.

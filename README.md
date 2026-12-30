@@ -73,4 +73,6 @@ Requires Firefox 142+. Independent extension - not affiliated with Twitch. Only 
 
 ## Development
 
+In a source checkout, start with [HANDOFF.md](HANDOFF.md) for the current design and [the engineering history](docs/history.md) for the reasoning behind changes. Follow [AGENTS.md](AGENTS.md) to keep these notes current for the next contributor.
+
 Uses Node.js and pnpm. Run `pnpm install --frozen-lockfile`, `pnpm run build` (Chromium → `dist/`), `pnpm run build:firefox` (Firefox → `dist-firefox/`), or `pnpm run build:all`, and `pnpm test`. With FFmpeg and FFprobe installed, run `pnpm run smoke:export` and `pnpm run smoke:firefox` against both packaged builds. Set `BROWSER_PATH` and `FIREFOX_PATH` to override the Windows defaults. The manual release workflow runs these checks before packaging and requires explicit store selection. Other browser checks live in `tests/` (`pnpm run smoke`, `node tests/editor.mjs`, `node tests/memory.mjs --stage`). Runtime dependencies are bundled locally; Mediabunny is licensed under MPL 2.0.

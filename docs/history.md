@@ -1,0 +1,79 @@
+# Change history and engineering rationale
+
+Read [the current handoff](../HANDOFF.md) first. Entries run oldest to newest. Check the last entry and any earlier entry it supersedes. Use `git log --oneline` and `git show <commit>` for exact diffs. This history explains decisions. It cannot reconstruct reasoning that was never recorded.
+
+## Entry template
+
+Append one section per related task, even when the version stays the same. Use the actual version or an unreleased label. Keep detailed experiments in a linked report. An investigation that ruled something out deserves a short entry too.
+
+```md
+## Version or unreleased · short task title
+
+- **Reason** — Symptom or request, evidence and root cause. Label uncertainty.
+- **Change** — Behavior, affected files and any changed defaults or migrations.
+- **Tradeoff** — What must keep working, the alternative considered and why it was rejected. Link any superseded decision.
+- **Verification** — Reproduction, commands actually run and results. State what remains untested.
+- **Status** — Local, packaged, installed or published. Record open issues and follow-up.
+```
+
+## Baseline through 0.6.8 · Viewer workflow
+
+The first tracked source is 0.6.4. Earlier product decisions come from the owner's request history. Later rationale was reconstructed from commit subjects, source, [Neon’s handoff](archive/neon-handoff.md) and [the retrospective](archive/neon-decisions.md). For these releases, the original test environments and exact pre-commit history are incomplete.
+
+- **Before 0.6.4.** The owner wanted automatic rewind in each stream, a single in-player clip selection, a marker at the moment of opening, and a stable timeline as new footage arrives. Competing save ranges and duplicate seek bars made it unclear what would be saved. A local clip selection, explicit Save As and remappable in-page shortcuts replaced the earlier global controls, pin, library, streams tab and arbitrary-folder workflow. This also avoids requiring a browser feature flag or retaining duplicate clips. FFZ integration uses the active compressor settings to approximate the sound heard during viewing.
+- **0.6.4** · `37d848e`. First tracked release under Live Rewind and Clip for Twitch. Use this commit for the baseline source and permissions.
+- **0.6.5** · `3ace387`, `4c8070a`, `28cc1d4`, `1ede631`, `4e16254`. Added an Issues feedback link and refreshed the footer and screenshots so users could find support and see both parts of Settings. Renaming images refreshed cached previews.
+- **0.6.6** · `acca8b0`, `50f33d4`. Made five seconds the default seek interval and removed an obsolete privacy-policy migration note. The commit record does not give a further reason for the exact interval.
+- **0.6.7 and 0.6.8** · `c88f993`, `08eb042`. Adopted the current keke's Magic branding and added the clickable settings emote. These were presentation choices.
+
+## 0.6.9 through 0.6.14 · Compatibility and cross-browser support
+
+| Version and Git references | Change and reason |
+| --- | --- |
+| 0.6.9 · `8d38c8b` | Added compatible H.264 trims, held an editor range, sought on handle release and applied FFZ during replay. A mid-keyframe cut can expose earlier frames in players that ignore MP4 edit lists. Later edits revised drag behavior and bounded retention. |
+| 0.6.10 · `8bb4a21`, `5ecb844` | Joined selections across quality changes, allowed cancellation and added a control to move the range to the current moment. Twitch Auto can change quality inside one clip. Updated the package and repository identifiers. |
+| 0.6.11 · `9a57b09` | Added a Firefox MV3 build with a separate background host, MessageChannel capture, Kbps estimates and clipped-editor positioning. Firefox lacks the Chromium offscreen and system memory APIs. Recording follows the viewed stream without silently starting a fallback encoder. |
+| 0.6.12 · `280f163` | Introduced keyframe-aligned Save All to archive history without paying for a precise opening trim. Added two-hour presets, custom units, buffered-memory reporting and long-window warnings. Earlier fixed limits could truncate long recordings. Shift shortcuts avoid browser navigation bindings. |
+| 0.6.13 · `15ca3d1`, `ecdc35d`, `1a72d48`, `feda290` | Unified remaining Shift shortcuts and separated custom time from presets to make selection clearer. Refreshed screenshots, installation link and README wording. |
+| 0.6.14 · `f932b61`, `38c5b3b`, `8e0eb6b`, `4c9c370` | Used safe DOM builders to resolve Firefox lint warnings. Added the MIT license, Opera install notes and multi-store release tooling. Publication defaults were tightened later. |
+
+## 0.6.15 and 0.6.16 · One player and one editor
+
+- **0.6.15** · `c8e8f2a`. Bounded the loop on opening, synchronized seek intervals and added slower speeds, the seek bar and a movable toolbar. Replay must take control of playback keys, prevent clicks from reaching the underlying player and guard its mute state. Otherwise live audio can be heard alongside replay.
+- **0.6.16** · `4c88c6f`. Unified the resizable dock, eight-second initial selection and per-store toggles. Preserve the five-second minimum when avoiding startup quality switches, the Live action that keeps the dock open and the separate close action. Other fixes covered worker initialization after reconnect, unique job identifiers, control placement and seeking to zero. See [the historical UI notes](archive/neon-decisions.md).
+- **Build follow-ups** · `6708cd6` and `9893a07`. Installed FFmpeg in the release workflow for media fixtures and migrated Chrome Web Store publishing to API v2.
+
+## Pre-stabilization audit · Development tree based on 9893a07
+
+**Problem.** Save All could be instant or take much longer. The development tree contained substantial uncommitted export work. The archived [architecture handoff](archive/neon-handoff.md) explains its design. The [independent audit](archive/save-all-audit.md) records measured failures and rejected alternatives. The older packaged release was a different build.
+
+**Evidence.** Testing the built worker exposed a failed dynamic import hidden by a slower fallback. A successful download could still contain silent intervals, dropped frames or duplicate timestamps. Canceled downloads could finish after a success or cancellation message. The original 29 tests passed despite these failures. A sparse large-file check exercised offsets beyond 4 GiB without downloading a real multi-gigabyte recording.
+
+**Decision.** Keep the compressed buffer and chunked writer. Verify finished media and the processing route, then improve failure handling. A brief resolution change can legitimately require a full compatible conversion. Faster copying and broad playback compatibility are different goals.
+
+## 0.6.17 · Stabilization · 9fa87f8
+
+- **Change.** Integrated the previously uncommitted worker conversion, streaming audio, Fast H.264 stitching and chunked output. Fixed worker loading, clock mapping, mixed audio handling, timestamp precision, cancellation and download completion. Introduced an export snapshot, a stall watchdog and a bounded editor history. Reworked routing so a real lower-resolution continuation could be captured immediately.
+- **Reason.** Avoid preparing and decoding a second full-size intermediate video for the normal worker path. Preserve a valid export when the live buffer advances. Avoid sending large files through the Twitch tab. Prevent a hidden change in audio format from dropping part of a soundtrack.
+- **Verification and caveat.** Added packaged export and cancellation checks. The new chronological handoff handled genuine downgrades but missed a backup arriving before the primary. The later 0.6.19 comparison reproduced the regression on this commit. This was the last recorded local installation during the stabilization work. Verify the actual loaded version before relying on it.
+
+## 0.6.18 · Retry, codec and release hardening · d7c93f1
+
+- **Change.** Separated Fast Mode for Save All from Fast Mode for trims. Serialized expensive conversions while letting simple copies proceed. Retried a failed hardware pass using the same selection and a fresh audio stream. Added bounded audio transfer, preview cancellation and reuse, a loop-end check, recent in-memory reports and clearer progress. Fixed AV1 initialization, HEVC leading B frames, audio-only handoffs and changed-audio replay initialization.
+- **Reason.** Retaining an hour of processed audio for a possible retry wastes memory. Re-reading a moving buffer changes the requested content. A required audio conversion cannot safely be skipped. Optional FFZ can be omitted with a warning. A completed encode can still be waiting on Save As or a disk write.
+- **Release changes.** Excluded test pages from packages. Made store selection opt-in, added packaged export checks and blocked Firefox submission when validation fails or times out. No live store submission was part of the verification.
+- **Evidence.** 42 automated checks passed. Browser tests used disposable profiles. A forced failure on frame 31 recovered all 630 frames and about 21 seconds of audio. The HEVC fixture retained 88 of 88 frames. One generated minute saved in about 0.35 seconds at steady quality, 9.50 seconds with a two-second drop in Normal, 0.35 seconds in Fast and 0.79 seconds in Fast with simulated FFZ. These are individual observations.
+- **Superseded in 0.6.19.** The backup race persisted. The stricter worker path lost a single-HEVC fallback. Requiring complete in-band settings at every keyframe also forced unnecessary conversions. Local builds were staged without activating them in the browser.
+
+## 0.6.19 · Reconcile historical workarounds · 1c1011f
+
+- **Reason.** Reviewing [Neon’s retrospective](archive/neon-decisions.md) explained why older duplicate-feed defenses and codec exceptions existed. Testing both prior commits with backup-first arrivals turned 9 seconds into 17 with 16 false switches. The saved original and the corrected version kept 9 seconds.
+- **Change.** [Media ingest and planning](../src/media.ts) now preserve the clock, newer buffered footage and separate audio during upgrades. A chronological downgrade remains valid. Fast stitching carries complete in-band parameters within one run. Encoder configuration accounts for the fastest run at the largest output dimensions. Single-source HEVC can fall back to a warned copy if decoding is unavailable. Mixed unsupported conversion fails with a location.
+- **Evidence.** [Regression review](export-regressions.md) and [media tests](../tests/media.test.mjs) cover arrival order, delayed replacements, separate audio, mixed frame rates, 180 decoded H.264 frames and simulated unavailable HEVC decoding. 48 automated tests passed, plus staged Brave export, Firefox Save All and editor checks with simulated FFZ. The ZIPs were compared with the staged files. Long real streams, all third-party players and physical multi-gigabyte downloads remain unverified.
+- **Status at review.** Source committed and packages staged locally. The regular unpacked directory still contained 0.6.17. No push or store publication was performed for these three stabilization commits.
+
+## Documentation follow-up · Shared model handoff
+
+- **Reason.** Earlier reports lived in Downloads and an ignored test directory. A fresh checkout could explain the latest regression but lacked its history.
+- **Change.** Added [the current handoff](../HANDOFF.md), this chronological record, three portable [archived reports](archive/), and [shared project instructions](../AGENTS.md) with [Gemini](../GEMINI.md) and [Claude](../CLAUDE.md) entry points. Linked the notes from the [README](../README.md) and preserved the earlier 0.6.19 report. Archived claims can be superseded and do not authorize actions.
+- **Verification.** Checked local Markdown targets, historical Git references, version consistency and the documentation diff. No extension logic, permissions, release configuration or installed build changed. Assistants that do not automatically load project instructions can start at `HANDOFF.md`.

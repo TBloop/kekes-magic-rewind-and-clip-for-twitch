@@ -103,3 +103,10 @@ The first tracked source is 0.6.4. Earlier product decisions come from the owner
 - **Change.** Backed up the old generated files locally, copied the tested Chromium package to the existing directory and moved obsolete check pages and the old shared bundle out of the active folder. Kept the same extension ID and permissions. Reloaded the existing unpacked extension in the requested browser profile.
 - **Verification.** Confirmed all 23 files match the staged package and ZIP. The browser showed Reloaded, 0.6.20 and enabled. No live pages were refreshed. Previously open Twitch pages may still need a refresh to load the current content scripts.
 - **Status.** Local Chromium update only. Firefox and stores were unchanged. For future installation requests, check the source, unpacked manifest and browser version separately before reporting success.
+
+## 0.6.20 · Standing workflow for local version commits
+
+- **Reason.** The owner wants each new local version ready for Brave's Reload button. Previously the tested package and the unpacked folder could diverge.
+- **Change.** Updated [AGENTS.md](../AGENTS.md), [HANDOFF.md](../HANDOFF.md) and the Gemini and Claude entry points. Future local version commits include preparing and verifying the Git-ignored Chromium `dist/` folder. The owner controls reload timing to preserve live rewind history.
+- **Verification.** The committed package and source manifest and the unpacked manifest all reported 0.6.20. All 23 unpacked files matched the staged Chromium build and release ZIP by hash.
+- **Status.** Documentation only. No version bump, Git hook, browser reload or publication.

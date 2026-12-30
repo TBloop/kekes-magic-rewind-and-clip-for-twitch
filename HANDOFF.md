@@ -4,6 +4,8 @@
 
 Read the latest entry in the [change history](docs/history.md). Follow [the project instructions](AGENTS.md) when making changes. The owner wants the reasons for unusual behavior to survive changes of AI model.
 
+**Local version commits.** Brave loads the Chromium build from `dist/`. Whenever you commit a new version locally, update and verify that folder against the tested build before finishing. The owner presses **Reload** in Brave. Leave the browser and open streams untouched unless the owner asks you to reload them.
+
 ## Where to look
 
 | If you need to understand… | Read this |

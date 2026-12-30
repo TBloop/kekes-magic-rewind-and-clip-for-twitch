@@ -104,7 +104,7 @@ export async function compatible(
     // and verify WebCodecs decodability upfront (e.g. Firefox lacks HEVC WebCodecs decoding).
     let width = 0,
       height = 0,
-      fps = 30,
+      fps = 0,
       sourceBitrate = 0
     let firstAudioCodec: any = null
     let firstAudioConfig: AudioDecoderConfig | null = null
@@ -137,13 +137,15 @@ export async function compatible(
             hwDec = false
           }
         }
-        if (v.displayWidth * v.displayHeight > width * height) {
+        const larger = v.displayWidth * v.displayHeight > width * height
+        if (larger) {
           width = v.displayWidth
           height = v.displayHeight
-          const stats = await v.computePacketStats(120)
-          if (stats.averagePacketRate > 0) fps = stats.averagePacketRate
-          if (stats.averageBitrate > 0) sourceBitrate = stats.averageBitrate
         }
+        const stats = await v.computePacketStats(120)
+        if (stats.averagePacketRate > 0 && stats.averagePacketRate <= 240)
+          fps = Math.max(fps, stats.averagePacketRate)
+        if (larger && stats.averageBitrate > 0) sourceBitrate = stats.averageBitrate
       }
       preferHwDecode.push(hwDec)
       const a = await input.getPrimaryAudioTrack()
@@ -164,6 +166,7 @@ export async function compatible(
       }
     }
     if (!width || !height) throw Error('Video track unavailable')
+    fps ||= 30
 
     // Match the source stream's bitrate (with small headroom) rather than bloating 6 Mbps streams to 15 Mbps.
     const estimatedBitrate =

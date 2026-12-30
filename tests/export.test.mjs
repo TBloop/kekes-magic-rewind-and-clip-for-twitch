@@ -231,3 +231,20 @@ test('separate streams retry once from the frozen selection, never after cancell
   assert.equal(released, 1)
   assert.equal(reports()[0].outcome, 'Failed')
 })
+
+test('a source-only HEVC trim tells the viewer about possible leading frames', async () => {
+  const bridge = fakeBridge(false)
+  const info = await bridge.prepareExport()
+  info.meta.codec = 'hevc'
+  bridge.prepareExport = async () => info
+  const summary = await runExportJob(
+    bridge,
+    { ...req, mode: 'clip', alignStart: false },
+    async () => 1,
+    () => {},
+    new AbortController().signal,
+  )
+  assert.equal(summary.reencoded, false)
+  assert.equal(summary.sourceTrim, true)
+  assert.equal(reports()[0].reason, 'HEVC decoder unavailable')
+})

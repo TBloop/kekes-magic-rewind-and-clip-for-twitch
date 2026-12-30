@@ -116,8 +116,8 @@ self.onmessage = ({ data: m }) => {
           )
           if (snap) {
             prepared.set(id, { finalize: snap.finalize })
-            snap.audioSlicesPromise
-              .then((audioSlices) => {
+            Promise.all([snap.audioSlicesPromise, snap.reencode])
+              .then(([audioSlices, reencode]) => {
                 if (controller.signal.aborted) {
                   prepared.delete(id)
                   send({ id, error: 'Save canceled.' })
@@ -130,7 +130,7 @@ self.onmessage = ({ data: m }) => {
                     jobId: id,
                     audioSlices,
                     needsNormalize: snap.needsNormalize,
-                    reencode: snap.reencode,
+                    reencode,
                     meta: snap.meta,
                   },
                 })

@@ -1,4 +1,4 @@
-import { transcodeFromRing } from './transcode-ring.ts'
+import { transcodeFromRing, workerDecoder } from './transcode-ring.ts'
 import {
   Input,
   MP4,
@@ -188,20 +188,28 @@ function avcParameterSets(desc: AllowSharedBufferSource | undefined, allowEmpty 
   return out
 }
 
-function hasParameterSets(data: Uint8Array): boolean {
+// undefined means this keyframe needs the current sets. A partial or malformed
+// update cannot be stitched safely, even if a previous keyframe was complete.
+function inBandParameterSets(data: Uint8Array): Uint8Array | null | undefined {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
+  const sets: Uint8Array[] = []
   let pos = 0,
-    sps = false
-  for (let checked = 0; checked < 8 && pos + 5 <= data.byteLength; checked++) {
+    sps = false,
+    pps = false
+  for (let checked = 0; checked < 64 && pos + 5 <= data.byteLength; checked++) {
     const len = view.getUint32(pos)
-    if (len <= 0 || pos + 4 + len > data.byteLength) break
-    const nalType = data[pos + 4] & 0x1f
-    if (nalType === 7) sps = true
-    if (nalType === 8 && sps) return true
-    if (nalType === 5 || nalType === 1) break
+    if (len <= 0 || pos + 4 + len > data.byteLength) return null
+    const type = data[pos + 4] & 0x1f
+    if (type === 5 || type === 1) return !sets.length ? undefined : sps && pps ? join(...sets) : null
+    if (type === 7 || type === 8) {
+      if (type === 8 && !sps) return null
+      if (type === 7) sps = true
+      else pps = true
+      sets.push(data.subarray(pos, pos + 4 + len))
+    }
     pos += 4 + len
   }
-  return false
+  return null
 }
 
 function prependParameterSets(prefix: Uint8Array, data: Uint8Array): Uint8Array {
@@ -244,7 +252,7 @@ export class Ring {
   private get last() {
     return this.groups.at(-1)
   }
-  private trimTail(at: number, popMargin = 0, audioMargin = 0) {
+  private trimTail(at: number, popMargin = 0, audioMargin = 0, trimAudio = true) {
     while (this.last && this.last.start >= at - popMargin) this.videoBytes -= this.groups.pop()!.bytes
     const tail = this.last
     if (tail && tail.end > at + (popMargin ? 0.01 : 0)) {
@@ -258,6 +266,7 @@ export class Ring {
         this.videoBytes -= this.groups.pop()!.bytes
       }
     }
+    if (!trimAudio) return
     while (this.sounds.length > this.audioHead && this.sounds.at(-1)!.t >= at - audioMargin)
       this.audioBytes -= this.sounds.pop()!.packet.byteLength
   }
@@ -297,6 +306,7 @@ export class Ring {
         const input = new Input({ source: new BufferSource(data), formats: [MP4] })
         try {
           const video = await input.getPrimaryVideoTrack()
+          const audio = await input.getPrimaryAudioTrack()
           let droppedVideoOverlap = false
           if (video) {
             const codec = await video.getCodec(),
@@ -306,17 +316,38 @@ export class Ring {
             const px = pixels(v)
             const videoSink = new EncodedPacketSink(video)
             // A new key continuing the same timeline is a handoff, even on a downgrade.
+            let delayed: Group | undefined
             const continues = async () => {
               if (this.shift == null || !this.last) return false
               const first = await videoSink.getFirstPacket()
               if (!first || first.type !== 'key') return false
-              const delta = first.timestamp + raw.offset + this.shift - this.last.end
-              return delta >= -0.05 && delta <= 0.25
+              const candidate = first.timestamp + raw.offset + this.shift
+              const delta = candidate - this.last.end
+              if (delta >= -0.05 && delta <= 0.25) return true
+              // A backup may win the race by one append. Keep the clock mapping so
+              // picture() replaces its GOP instead of appending the same time twice.
+              if (
+                px <= this.activeVideoPixels ||
+                now - this.activeVideoAt >= 15000 ||
+                delta >= -0.05 ||
+                delta < -15 ||
+                candidate < this.runStart - 0.5
+              )
+                return false
+              const group = this.overlappingGroup(candidate)
+              if (group && group !== this.last) delayed = group
+              return !!group
             }
             // Ignore a concurrent lower/equal-res secondary SourceBuffer (e.g. ad-blocker
             // backup stream or mini-player) while the primary video SourceBuffer is active.
             const switching = this.activeVideoKey && this.activeVideoKey !== raw.key
             const handoff = switching && (await continues())
+            if (delayed && this.shift != null) {
+              if (await this.replaceDelayed(delayed, videoSink, raw, v, this.shift)) {
+                rejectedKey = true
+                continue
+              }
+            }
             if (switching && !handoff && now - this.activeVideoAt < 15000 && px <= this.activeVideoPixels) {
               rejectedKey = true
             } else {
@@ -327,12 +358,11 @@ export class Ring {
               this.activeVideoAt = now
               this.activeVideoPixels = px
               for await (const packet of videoSink.packets()) {
-                this.picture(packet, packet.timestamp + raw.offset, v, raw.mode)
+                this.picture(packet, packet.timestamp + raw.offset, v, raw.mode, !!audio)
               }
               droppedVideoOverlap = this.dropOverlap
             }
           }
-          const audio = await input.getPrimaryAudioTrack()
           if (audio && !rejectedKey && !droppedVideoOverlap) {
             const codec = await audio.getCodec(),
               config = await audio.getDecoderConfig()
@@ -376,7 +406,45 @@ export class Ring {
     else if (!rejectedKey) this.ahead = 0
     this.prune()
   }
-  private picture(packet: EncodedPacket, rawTime: number, v: V, mode: string) {
+  // A late primary fragment can be several GOPs behind. Replace only a complete
+  // matching group, keeping newer footage and the continuous audio track intact.
+  private async replaceDelayed(group: Group, sink: EncodedPacketSink, raw: Raw, v: V, shift: number) {
+    const frames: Frame[] = []
+    let end = group.start
+    let bytes = 0
+    for await (const packet of sink.packets()) {
+      const t = packet.timestamp + raw.offset + shift
+      frames.push({ packet, t })
+      end = Math.max(end, t + (packet.duration || 1 / 60))
+      bytes += packet.byteLength
+      if (end > this.last!.end + 0.05) return false // contains new live footage
+      if (frames.length > 6000) return true
+    }
+    if (
+      pixels(v) > pixels(group.v) &&
+      frames.length &&
+      Math.abs(frames[0].t - group.start) < 0.001 &&
+      Math.abs(end - group.end) < 0.001
+    ) {
+      const i = this.groups.lastIndexOf(group)
+      this.videoBytes += bytes - group.bytes
+      this.groups[i] = {
+        ...group,
+        v,
+        video: frames,
+        bytes,
+        mode: raw.mode,
+        changed: i > 0 && !compatible(this.groups[i - 1].v, v),
+      }
+      const next = this.groups[i + 1]
+      next.changed = !compatible(next.v, v)
+    }
+    return true
+  }
+  private overlappingGroup(candidate: number) {
+    return this.groups.findLast((g) => g.start <= candidate + 0.1 && g.end > candidate + 0.05)
+  }
+  private picture(packet: EncodedPacket, rawTime: number, v: V, mode: string, hasAudio: boolean) {
     if (!Number.isFinite(rawTime)) return
     let prev = this.last
     if (this.shift !== undefined && prev) {
@@ -388,13 +456,14 @@ export class Ring {
           // MSE SourceBuffer re-appended an overlapping GOP at the same timeline position
           // (e.g. ABR quality swap or Twitch ad-blocker 480p backup overlapping 1080p60).
           // Keep the higher-resolution version in-place instead of cutting and repeating it.
-          const existing = this.groups.findLast((g) => g.start <= candidate + 0.1 && g.end > candidate + 0.05)
+          const existing = this.overlappingGroup(candidate)
           if (existing) {
             if (pixels(v) <= pixels(existing.v)) {
               this.dropOverlap = true
               return
             }
-            this.trimTail(candidate, 0.05, 0.005)
+            // A video-only upgrade must leave a separate audio SourceBuffer intact.
+            this.trimTail(candidate, 0.05, 0.005, hasAudio)
             prev = this.last
           } else {
             this.cut()
@@ -845,25 +914,13 @@ export class Ring {
     }
   }
   private buildAvc3Plan(plan: ReturnType<Ring['selectExportRuns']>) {
-    const psMap = new Map<V, Uint8Array>()
-    for (const r of plan.runs) {
-      if (r.v.codec !== 'avc') return null
-      if (!psMap.has(r.v)) {
-        // The avc3 tag alone cannot guarantee that a decoder can switch here.
-        if (r.frames[0]?.packet.type !== 'key') return null
-        const allowEmpty = hasParameterSets(r.frames[0].packet.data)
-        const ps = avcParameterSets(r.v.config.description, allowEmpty)
-        if (
-          !ps ||
-          (!ps.length && r.frames.some((f) => f.packet.type === 'key' && !hasParameterSets(f.packet.data)))
-        )
-          return null
-        psMap.set(r.v, ps)
-      }
-    }
     const entries: { packet: EncodedPacket; outT: number; dur: number; ps?: Uint8Array }[] = []
     for (const r of plan.runs) {
-      const ps = psMap.get(r.v)!
+      if (r.v.codec !== 'avc' || r.frames[0]?.packet.type !== 'key') return null
+      // Never carry decoder settings across a switch. Native avc3 may put
+      // them only on the first keyframe of this run and omit them thereafter.
+      let current = avcParameterSets(r.v.config.description, true)
+      if (!current) return null
       // Reordered frames may need a forward reference at the next run's first PTS.
       // Keep that packet in decode order, fitting it into the last display interval.
       const spill = r.frames.filter((f) => f.t >= r.stop - 0.000001).sort((a, b) => a.t - b.t)
@@ -875,6 +932,14 @@ export class Ring {
         spill.forEach((f, i) => times.set(f, last + (i + 1) * step))
       }
       for (const f of r.frames) {
+        let ps: Uint8Array | undefined
+        if (f.packet.type === 'key') {
+          const update = inBandParameterSets(f.packet.data)
+          if (update === null) return null
+          if (update) current = update
+          else if (current.length) ps = current
+          else return null
+        }
         const t = times.get(f) ?? f.t
         entries.push({
           packet: f.packet,
@@ -958,10 +1023,7 @@ export class Ring {
       if (signal?.aborted || isCanceled?.()) throw Error('Save canceled.')
     }
     const stampVideo = (e: { packet: EncodedPacket; outT: number; dur: number; ps?: Uint8Array }) => {
-      const data =
-        e.ps && e.ps.length > 0 && e.packet.type === 'key' && !hasParameterSets(e.packet.data)
-          ? prependParameterSets(e.ps, e.packet.data)
-          : undefined
+      const data = e.ps ? prependParameterSets(e.ps, e.packet.data) : undefined
       return e.packet.clone({
         timestamp: e.outT,
         duration: e.dur,
@@ -1151,28 +1213,34 @@ export class Ring {
     const mixed = plan.runs.length > 1
     const stitch = fastMode && mixed ? this.buildAvc3Plan(plan) : null
     const clean = single.v.codec === 'avc' && plan.preroll < 0.04
-    const reencode = mixed ? !stitch : mode === 'clip' && !fastMode && !clean
+    const needsEncode = mixed ? !stitch : mode === 'clip' && !fastMode && !clean
     if (
-      reencode &&
+      needsEncode &&
       (typeof VideoDecoder === 'undefined' ||
         typeof VideoEncoder === 'undefined' ||
         typeof VideoFrame === 'undefined')
     )
       return null
 
+    // Some browsers can play HEVC but expose no HEVC decoder to WebCodecs.
+    // A single source can still be remuxed. Never copy across incompatible switches.
+    const reencode =
+      needsEncode && !mixed && single.v.codec === 'hevc'
+        ? workerDecoder(single.v.config).then(Boolean)
+        : needsEncode
     const needsNormalize = !plan.audioConsistent
     const audioSlicesPromise =
       (hasProfile || needsNormalize) && plan.firstA
         ? this.muxAudioSlices(plan.audio, plan.totalDuration, signal)
         : Promise.resolve([])
-    const entries = reencode
-      ? []
-      : (stitch?.entries ??
-        single.frames.map((f) => ({
-          packet: f.packet,
-          outT: f.t - single.start,
-          dur: Math.max(0, Math.min(single.stop - f.t, f.packet.duration)),
-        })))
+    // Only allocate copy metadata when the resolved decoder plan actually needs it.
+    const copyEntries = () =>
+      stitch?.entries ??
+      single.frames.map((f) => ({
+        packet: f.packet,
+        outT: f.t - single.start,
+        dur: Math.max(0, Math.min(single.stop - f.t, f.packet.duration)),
+      }))
     return {
       audioSlicesPromise,
       needsNormalize,
@@ -1200,7 +1268,7 @@ export class Ring {
         preferDefault = false,
       ) => {
         if (needsNormalize && !audioInput) throw Error('Audio conversion required for this selection.')
-        if (reencode)
+        if (await reencode)
           return transcodeFromRing(
             plan.runs,
             plan.audio,
@@ -1214,7 +1282,7 @@ export class Ring {
           )
         return this.muxLossless(
           stitch?.v ?? single.v,
-          entries,
+          copyEntries(),
           plan.audio,
           plan.firstA,
           plan.totalDuration,

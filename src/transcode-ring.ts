@@ -10,6 +10,7 @@ import {
   type VideoCodec,
   type AudioCodec,
 } from 'mediabunny'
+import { stamp } from './range.ts'
 import { AudioStreamReader, mp4Output } from './mp4.ts'
 
 export type RingVideoRun = {
@@ -57,6 +58,18 @@ function normalizedDecoderConfig(
   return { ...cfg, colorSpace: completeCs, hardwareAcceleration }
 }
 
+export async function workerDecoder(cfg: VideoDecoderConfig) {
+  for (const acceleration of ['prefer-hardware', 'no-preference'] as const) {
+    const candidate = normalizedDecoderConfig(cfg, acceleration)
+    try {
+      if ((await VideoDecoder.isConfigSupported(candidate)).supported) return candidate
+    } catch {
+      // Some implementations reject a hardware preference outright.
+    }
+  }
+  return null
+}
+
 async function resolveWorkerAvcConfig(
   width: number,
   height: number,
@@ -87,31 +100,36 @@ async function resolveWorkerAvcConfig(
   return null
 }
 
-function estimateRunMetrics(runs: RingVideoRun[]) {
+export function estimateRunMetrics(runs: RingVideoRun[]) {
   let width = 0
   let height = 0
-  let fps = 30
+  let fps = 0
   let sourceBitrate = 0
   for (const run of runs) {
     const w = run.v.config.displayAspectWidth ?? run.v.config.codedWidth ?? 0
     const h = run.v.config.displayAspectHeight ?? run.v.config.codedHeight ?? 0
-    if (w * h > width * height) {
+    const larger = w * h > width * height
+    if (larger) {
       width = run.v.config.codedWidth ?? w
       height = run.v.config.codedHeight ?? h
-      const sampleFrames = run.frames.slice(0, 300)
-      const durs = sampleFrames
-        .map((f) => f.packet.duration)
-        .filter((d) => d > 0)
-        .sort((a, b) => a - b)
-      const midDur = durs.length ? durs[Math.floor(durs.length / 2)] : 0
-      const span = Math.max(0.1, run.stop - run.decodeStart)
-      const estFps = midDur > 0 ? 1 / midDur : run.frames.length / span
-      if (Number.isFinite(estFps) && estFps >= 5 && estFps <= 240) fps = estFps
+    }
+    // Choose an encoder level for the fastest run at the output dimensions.
+    // The muxer still needs individual time stamps, not a fixed frame-rate grid.
+    const sampleFrames = run.frames.slice(0, 300)
+    const durs = sampleFrames
+      .map((f) => f.packet.duration)
+      .filter((d) => d > 0)
+      .sort((a, b) => a - b)
+    const midDur = durs.length ? durs[Math.floor(durs.length / 2)] : 0
+    const span = Math.max(0.1, run.stop - run.decodeStart)
+    const estFps = midDur > 0 ? 1 / midDur : run.frames.length / span
+    if (Number.isFinite(estFps) && estFps >= 5 && estFps <= 240) fps = Math.max(fps, estFps)
+    if (larger) {
       const totalBytes = run.frames.reduce((s, f) => s + f.packet.byteLength, 0)
       if (totalBytes > 0) sourceBitrate = (totalBytes * 8) / span
     }
   }
-  return { width, height, fps, sourceBitrate }
+  return { width, height, fps: fps || 30, sourceBitrate }
 }
 
 // Re-encode directly from the snapshot. A hardware failure is reported to the
@@ -151,22 +169,15 @@ export async function transcodeFromRing(
   // Verify every run's video decoder config is supported upfront (prefer hardware decode).
   const decConfigs: VideoDecoderConfig[] = []
   for (const run of runs) {
-    const hwCfg = normalizedDecoderConfig(run.v.config, 'prefer-hardware')
-    let chosen: VideoDecoderConfig | null = null
-    try {
-      if ((await VideoDecoder.isConfigSupported(hwCfg)).supported) chosen = hwCfg
-    } catch {
-      /* Try default decode preference. */
-    }
+    const chosen = await workerDecoder(run.v.config)
     if (!chosen) {
-      const swCfg = normalizedDecoderConfig(run.v.config, 'no-preference')
-      try {
-        if ((await VideoDecoder.isConfigSupported(swCfg)).supported) chosen = swCfg
-      } catch {
-        /* Unsupported codec. */
-      }
+      const where = runs.length > 1 ? ' at ' + stamp(run.outOffset) + ' in the selection' : ''
+      const hint =
+        runs.length > 1
+          ? 'Trim the range to one side of the quality change.'
+          : 'Try Fast Mode for trimmed clips.'
+      throw Error('This browser cannot convert ' + run.v.codec.toUpperCase() + where + '. ' + hint)
     }
-    if (!chosen) throw Error('Worker cannot decode codec ' + run.v.codec)
     decConfigs.push(chosen)
   }
 

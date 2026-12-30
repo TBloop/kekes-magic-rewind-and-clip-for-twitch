@@ -301,6 +301,7 @@ export async function buildExport(
     const duration = meta.end - meta.start
     const wantsFfz = !!req.profile && audioSlices.length > 0
     const videoChanges = (meta.segCount ?? 1) - 1
+    const hevcCopy = !reencode && meta.codec === 'hevc' && req.mode === 'clip' && !req.fastMode
     Object.assign(details, {
       videoChanges,
       audioChanges: meta.audioChanges,
@@ -312,7 +313,9 @@ export async function buildExport(
           : 'Fast Mode'
         : reencode
           ? 'Precise trim or codec conversion'
-          : 'Compatible source',
+          : hevcCopy
+            ? 'HEVC decoder unavailable'
+            : 'Compatible source',
     })
     const saveStage = reencode
       ? videoChanges
@@ -438,6 +441,7 @@ export async function buildExport(
       processed,
       audioWarning,
       reencoded: reencode,
+      sourceTrim: hevcCopy,
     }
   }
   if (signal.aborted) throw Error('Save canceled.')
@@ -565,5 +569,6 @@ async function finishSegments(
     processed,
     audioWarning,
     reencoded,
+    sourceTrim: shouldReencode && !reencoded,
   }
 }

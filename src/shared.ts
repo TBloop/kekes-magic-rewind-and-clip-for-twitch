@@ -99,6 +99,7 @@ export type ExportSummary = {
   processed: boolean
   audioWarning: string
   reencoded: boolean
+  sourceTrim?: boolean
 }
 export type Raw = {
   type: 'data'

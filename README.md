@@ -38,7 +38,7 @@ Shortcuts only work inside a focused Twitch tab and are ignored while typing in 
 Leave both Fast Mode switches off for the widest playback support. After a quality change, Normal mode converts the whole selection to a single H.264 format. Even a short change can make a long save slower. A steady Save All can keep the original codec, including HEVC or AV1, so your player still needs to support it.
 
 - **Fast Mode for Save All** can copy compatible H.264 video across quality changes. Some players or editors can freeze or stutter at the switch. Incompatible switches still require conversion.
-- **Fast Mode for trimmed clips** is independent. It can preserve frames before a cut for decoding. Some players display those frames. Leave it off when precision matters.
+- **Fast Mode for trimmed clips** is independent. It can preserve frames before a cut for decoding. Some players display those frames. Leave it off when precision matters. If the browser cannot decode a single HEVC source for conversion, the extension saves a source copy and warns that some players may show earlier frames.
 - **Recent save details** lists up to five completed, canceled or failed attempts in this session. Expand it after saving to see the conversion reason, track changes and timings. Finalizing includes time spent choosing a file location.
 
 The browser handles one full video conversion at a time. Other tabs continue recording, and simple copy saves do not wait for the encoder. When FFZ processing fails, the extension can retry without compression. It stops the save if a required audio format change cannot be handled safely.

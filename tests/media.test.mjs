@@ -253,6 +253,91 @@ test('overlapping higher-res upgrade replaces lower-res segment in-place without
   assert.equal(segs.length, 1)
   await inspect(segs[0])
 })
+test('a backup racing the primary on a second buffer never duplicates gameplay or creates cuts', async () => {
+  for (const order of ['primary first', 'backup first', 'alternating']) {
+    const ring = new Ring()
+    ring.seconds = 120
+    const backup = (data, offset = 0) =>
+      ring.ingest({ type: 'data', mode: 'Original', key: 'backup', offset, data })
+    await push(ring, chunks[0])
+    await backup(lowChunks[0])
+    await push(ring, chunks[1])
+    for (let i = 1; i <= 92; i++) {
+      const first = order === 'backup first' || (order === 'alternating' && i % 2)
+      if (first) await backup(lowChunks[2], i - 1)
+      await push(ring, chunks[2], i - 1)
+      if (!first) await backup(lowChunks[2], i - 1)
+    }
+    const s = ring.stats()
+    assert.equal(Math.round(s.end), 93, order)
+    assert.equal(s.gaps, 0)
+    assert.deepEqual(s.qualityChanges, [])
+    assert.equal(s.quality, '360p30')
+    const job = ring.prepareAudioExport(0, s.end, true, false, 'all', false)
+    assert.equal(await job.reencode, false)
+    await inspect({ ...job.meta, blob: await job.finalize(null) })
+  }
+})
+
+test('a video-only upgrade keeps the independent audio buffer intact', async () => {
+  const { execFileSync } = await import('node:child_process')
+  const split = (input, track) =>
+    fragments(
+      execFileSync(
+        'ffmpeg',
+        [
+          '-v',
+          'error',
+          '-i',
+          'pipe:0',
+          '-map',
+          '0:' + track,
+          '-c',
+          'copy',
+          '-movflags',
+          '+frag_keyframe+empty_moov+default_base_moof',
+          '-f',
+          'mp4',
+          'pipe:1',
+        ],
+        { input, maxBuffer: 4 * 1024 * 1024 },
+      ),
+    )
+  const ring = new Ring()
+  const start = (parts) => Buffer.concat(parts.slice(0, 4).map((part) => Buffer.from(part)))
+  const high = split(start(chunks), 'v')
+  const low = split(start(lowChunks), 'v')
+  const audio = split(start(chunks), 'a')
+  const send = (key, data) => ring.ingest({ type: 'data', mode: 'Original', key, offset: 0, data })
+  await send('high', high[0])
+  await send('high', high[1])
+  for (const part of audio) await send('audio', part)
+  const packets = ring.sounds.length
+  assert(packets > 100)
+  await send('low', low[0])
+  for (const index of [2, 3]) {
+    await send('low', low[index])
+    await send('high', high[index])
+  }
+  assert.equal(ring.sounds.length, packets)
+  assert.deepEqual(ring.stats().qualityChanges, [])
+  await inspect(await ring.render(0, 2.9))
+})
+
+test('late primary data cannot evict newer backup footage or its audio', async () => {
+  const ring = new Ring()
+  await push(ring, chunks[0])
+  await push(ring, chunks[1])
+  for (const data of [lowChunks[0], lowChunks[2], lowChunks[3], lowChunks[4]])
+    await ring.ingest({ type: 'data', mode: 'Original', key: 'backup', offset: 0, data })
+  for (const data of chunks.slice(2, 5)) {
+    await push(ring, data)
+    assert(Math.abs(ring.stats().end - 4) < 0.001)
+  }
+  assert.deepEqual(ring.stats().qualityChanges, [])
+  await inspect(await ring.render(0, 4))
+})
+
 test('concurrent secondary lower-res SourceBuffer key is ignored while primary stream is active', async () => {
   const ring = new Ring()
   await ring.ingest({ type: 'data', mode: 'Original', key: 's1', offset: 0, data: chunks[0] })
@@ -340,6 +425,79 @@ test('fastStitch losslessly stitches H.264 quality changes into a single avc3 MP
   const mixedSlices = await mixedNoFfz.audioSlicesPromise
   assert.equal(mixedSlices.length, 2, 'Expected 2 audio slices across audio config change')
 })
+test('Fast Mode carries complete in-band AVC settings within one run only', async () => {
+  const { execFileSync } = await import('node:child_process')
+  const ring = new Ring()
+  for (const part of chunks.slice(0, 4)) await push(ring, part)
+  for (const part of lowChunks.slice(0, 4)) await push(ring, part, 3)
+  const first = ring.groups[3].video[0]
+  const original = first.packet
+  const config = ring.groups[3].v.config
+  const desc = Buffer.from(config.description)
+  const sets = []
+  let pos = 6
+  for (const count of [desc[5] & 31, null]) {
+    const n = count ?? desc[pos++]
+    for (let i = 0; i < n; i++) {
+      const len = desc.readUInt16BE(pos)
+      pos += 2
+      const prefix = Buffer.alloc(4)
+      prefix.writeUInt32BE(len)
+      sets.push(Buffer.concat([prefix, desc.subarray(pos, pos + len)]))
+      pos += len
+    }
+  }
+  for (const group of ring.groups.slice(3)) {
+    group.v.config.codec = config.codec.replace('avc1.', 'avc3.')
+    group.v.config.description = new Uint8Array([...desc.subarray(0, 5), 0xe0, 0])
+  }
+  const prepare = () => ring.prepareAudioExport(0, 6, true, true, 'all', false)
+  // No WebCodecs in Node, so an unsafe stitch must decline the copy route.
+  assert.equal(prepare(), null)
+  first.packet = original.clone({ data: Buffer.concat([sets[0], original.data]) })
+  assert.equal(prepare(), null)
+  first.packet = original.clone({ data: Buffer.concat([...sets, original.data]) })
+  const job = prepare()
+  assert.equal(await job.reencode, false)
+  const blob = await job.finalize(null)
+  const frames = execFileSync(
+    'ffprobe',
+    [
+      '-v',
+      'error',
+      '-count_frames',
+      '-select_streams',
+      'v',
+      '-show_entries',
+      'stream=codec_tag_string,nb_read_frames',
+      '-of',
+      'csv=p=0',
+      'pipe:0',
+    ],
+    { input: new Uint8Array(await blob.arrayBuffer()) },
+  )
+  assert.equal(String(frames).trim(), 'avc3,180')
+})
+
+test('the fastest run determines the encoder rate even at a smaller resolution', async () => {
+  const { estimateRunMetrics } = await import('../src/transcode-ring.ts')
+  const run = (width, height, fps) => ({
+    v: { config: { codedWidth: width, codedHeight: height } },
+    frames: [{ packet: { duration: 1 / fps, byteLength: 500 } }],
+    decodeStart: 0,
+    stop: 1,
+  })
+  const hi = run(1920, 1080, 30)
+  const lo = run(1280, 720, 60)
+  for (const runs of [
+    [hi, lo],
+    [lo, hi],
+  ]) {
+    const { width, height, fps } = estimateRunMetrics(runs)
+    assert.deepEqual([width, height, fps], [1920, 1080, 60])
+  }
+})
+
 test('identical SPS/PPS with differing avcC reserved/trailing bytes does not trigger false quality changes', async () => {
   const ring = new Ring()
   await push(ring, chunks[0], 0)
@@ -460,17 +618,80 @@ test('changed sample rates with matching codec description start a new playback 
   await assert.rejects(ring.render(0,6),/conversion required/)
 })
 
-test('HEVC open GOPs retain leading B frames only when their reference group is included',async()=>{
-  const {execFileSync}=await import('node:child_process')
-  const bytes=execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','testsrc2=s=160x90:r=30','-t','3','-c:v','libx265','-preset','ultrafast','-x265-params','log-level=error:pools=2:keyint=30:min-keyint=30:scenecut=0:open-gop=1:bframes=3:b-adapt=0','-movflags','+frag_keyframe+empty_moov+default_base_moof','-f','mp4','pipe:1'])
-  const ring=new Ring()
-  for(const part of fragments(bytes))await push(ring,part)
-  const frames=(input)=>Number(execFileSync('ffprobe',['-v','error','-count_frames','-select_streams','v','-show_entries','stream=nb_read_frames','-of','csv=p=0','pipe:0'],{input}))
-  const count=async (start)=>{
-    const job=ring.prepareAudioExport(start,ring.stats().end,true,false,'all',false)
-    const blob=await job.finalize(null)
+test('HEVC open GOPs retain leading B frames only when their reference group is included', async () => {
+  const { execFileSync } = await import('node:child_process')
+  const bytes = execFileSync('ffmpeg', [
+    '-v',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc2=s=160x90:r=30',
+    '-t',
+    '3',
+    '-c:v',
+    'libx265',
+    '-preset',
+    'ultrafast',
+    '-x265-params',
+    'log-level=error:pools=2:keyint=30:min-keyint=30:scenecut=0:open-gop=1:bframes=3:b-adapt=0',
+    '-movflags',
+    '+frag_keyframe+empty_moov+default_base_moof',
+    '-f',
+    'mp4',
+    'pipe:1',
+  ])
+  const ring = new Ring()
+  for (const part of fragments(bytes)) await push(ring, part)
+  const frames = (input) =>
+    Number(
+      execFileSync(
+        'ffprobe',
+        [
+          '-v',
+          'error',
+          '-count_frames',
+          '-select_streams',
+          'v',
+          '-show_entries',
+          'stream=nb_read_frames',
+          '-of',
+          'csv=p=0',
+          'pipe:0',
+        ],
+        { input },
+      ),
+    )
+  const count = async (start) => {
+    const job = ring.prepareAudioExport(start, ring.stats().end, true, false, 'all', false)
+    const blob = await job.finalize(null)
     return frames(new Uint8Array(await blob.arrayBuffer()))
   }
-  assert.equal(await count(0),frames(bytes))
-  assert.equal(await count(1),60)
+  assert.equal(await count(0), frames(bytes))
+  assert.equal(await count(1), 60)
+  // Simulate a browser that exposes WebCodecs but cannot decode HEVC.
+  const codecs = {
+    VideoDecoder: { isConfigSupported: async () => ({ supported: false }) },
+    VideoFrame: class {},
+    VideoEncoder: class {},
+    EncodedVideoChunk: class {},
+  }
+  const originals = Object.getOwnPropertyDescriptors(globalThis)
+  try {
+    Object.assign(globalThis, codecs)
+    const clip = ring.prepareAudioExport(0.35, 2.5, false, false, 'clip', false)
+    assert.equal(await clip.reencode, false)
+    const copy = await clip.finalize(null)
+    assert(frames(new Uint8Array(await copy.arrayBuffer())) >= 60)
+    const offset = ring.stats().end
+    for (const part of chunks.slice(0, 4)) await push(ring, part, offset)
+    const mixed = ring.prepareAudioExport(0, ring.stats().end, true, false, 'all', false)
+    assert.equal(await mixed.reencode, true)
+    await assert.rejects(mixed.finalize(null), /cannot convert HEVC at .*selection/)
+  } finally {
+    for (const name of Object.keys(codecs)) {
+      if (originals[name]) Object.defineProperty(globalThis, name, originals[name])
+      else delete globalThis[name]
+    }
+  }
 })

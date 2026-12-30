@@ -847,7 +847,7 @@ async function saveClip() {
     }
     notice(
       'Clip saved',
-      `${meta.channel} · ${stamp(summary.end - summary.start)} · ${summary.quality} · ${size(summary.size)}${summary.audio ? '' : ' · No audio'}${summary.gaps ? ' · Gap skipped' : ''}${summary.processed ? ' · FFZ audio' : summary.audioWarning ? ' · ' + summary.audioWarning : ''}${summary.reencoded ? ' · Converted video' : fastMode ? ' · Fast mode' : ' · Source copy'}`,
+      `${meta.channel} · ${stamp(summary.end - summary.start)} · ${summary.quality} · ${size(summary.size)}${summary.audio ? '' : ' · No audio'}${summary.gaps ? ' · Gap skipped' : ''}${summary.processed ? ' · FFZ audio' : summary.audioWarning ? ' · ' + summary.audioWarning : ''}${summary.reencoded ? ' · Converted video' : summary.sourceTrim ? ' · Source copy · Some players may show earlier frames' : fastMode ? ' · Fast mode' : ' · Source copy'}`,
       summary.downloadId,
     )
   } catch (e) {

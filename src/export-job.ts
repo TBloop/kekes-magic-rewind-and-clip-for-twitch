@@ -249,6 +249,11 @@ export async function runExportJob(
         : stage === 'Finalizing…'
           ? 'Interrupted'
           : 'Failed'
+    if (report.outcome === 'Failed' && /array ?buffer allocation failed/i.test(message(e))) {
+      report.reason = report.attempts
+        ? 'Memory allocation failed during export'
+        : 'Memory allocation failed during preparation'
+    }
     throw e
   } finally {
     advance('', 0)

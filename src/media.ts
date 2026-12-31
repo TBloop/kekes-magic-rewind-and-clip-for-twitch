@@ -91,7 +91,52 @@ class Fragments {
 
 type V = { codec: VideoCodec; config: VideoDecoderConfig }
 type A = { codec: AudioCodec; config: AudioDecoderConfig }
-type Frame = { packet: EncodedPacket; t: number }
+// Packet views, including tiny audio packets and codec descriptions, can share
+// one large MP4 fragment. Keep the zero-copy path for short windows. Once a
+// stream grows large, move new compressed video into native media storage and
+// detach the smaller views so the entire input ArrayBuffer can be collected.
+const nativeStorageThreshold = 256 * 1024 * 1024
+type VideoPacket = Pick<EncodedPacket, 'type' | 'duration' | 'byteLength' | 'data' | 'clone'>
+class StoredVideo implements VideoPacket {
+  private chunk: EncodedVideoChunk
+  private timestamp: number
+  private sequenceNumber: number
+  readonly duration: number
+  constructor(packet: EncodedPacket) {
+    this.chunk = packet.toEncodedVideoChunk()
+    this.timestamp = packet.timestamp
+    this.duration = packet.duration
+    this.sequenceNumber = packet.sequenceNumber
+  }
+  get type() {
+    return this.chunk.type
+  }
+  get byteLength() {
+    return this.chunk.byteLength
+  }
+  get data() {
+    const bytes = new Uint8Array(this.byteLength)
+    this.chunk.copyTo(bytes)
+    return bytes
+  }
+  clone(options?: Parameters<EncodedPacket['clone']>[0]) {
+    return new EncodedPacket(
+      options?.data ?? this.data,
+      options?.type ?? this.type,
+      options?.timestamp ?? this.timestamp,
+      options?.duration ?? this.duration,
+      options?.sequenceNumber ?? this.sequenceNumber,
+      undefined,
+      options?.sideData,
+    )
+  }
+}
+function detachConfig(config: VideoDecoderConfig | AudioDecoderConfig) {
+  const d = config.description
+  if (d && ArrayBuffer.isView(d) && d.buffer.byteLength > d.byteLength)
+    config.description = new Uint8Array(d.buffer, d.byteOffset, d.byteLength).slice()
+}
+type Frame = { packet: VideoPacket; t: number }
 type Group = {
   start: number
   end: number
@@ -102,7 +147,7 @@ type Group = {
   bytes: number
   mode: string
 }
-type Sound = Frame & { a: A }
+type Sound = { packet: EncodedPacket; t: number; a: A }
 function compatible(x: V | A, y: V | A) {
   if (x === y) return true
   if (x.codec !== y.codec || x.config.codec.toLowerCase() !== y.config.codec.toLowerCase()) return false
@@ -226,6 +271,13 @@ export class Ring {
   get storedBytes() {
     return this.videoBytes + this.audioBytes + this.pendingBytes
   }
+  private get useNativeStorage() {
+    return this.storedBytes >= nativeStorageThreshold && typeof EncodedVideoChunk !== 'undefined'
+  }
+  private storeVideo(packet: EncodedPacket): VideoPacket {
+    if (!this.useNativeStorage || Object.keys(packet.sideData).length) return packet
+    return new StoredVideo(packet)
+  }
   // Hold the visible history while the clip editor is open.
   editingFrom?: number
   private floor(end: number) {
@@ -313,6 +365,7 @@ export class Ring {
             const codec = await video.getCodec(),
               config = await video.getDecoderConfig()
             if (!codec || !config) throw Error('Unsupported video codec')
+            detachConfig(config)
             const v = { codec, config }
             const px = pixels(v)
             const videoSink = new EncodedPacketSink(video)
@@ -368,6 +421,7 @@ export class Ring {
             const codec = await audio.getCodec(),
               config = await audio.getDecoderConfig()
             if (codec && config) {
+              detachConfig(config)
               const audioSink = new EncodedPacketSink(audio)
               if (
                 this.activeAudioKey &&
@@ -415,7 +469,7 @@ export class Ring {
     let bytes = 0
     for await (const packet of sink.packets()) {
       const t = packet.timestamp + raw.offset + shift
-      frames.push({ packet, t })
+      frames.push({ packet: this.storeVideo(packet), t })
       end = Math.max(end, t + (packet.duration || 1 / 60))
       bytes += packet.byteLength
       if (end > this.last!.end + 0.05) return false // contains new live footage
@@ -519,12 +573,14 @@ export class Ring {
       this.cut()
       return
     }
-    g.video.push({ packet, t })
+    g.video.push({ packet: this.storeVideo(packet), t })
     g.end = Math.max(g.end, t + (packet.duration || 1 / 60))
     g.bytes += packet.byteLength
     this.videoBytes += packet.byteLength
   }
   private sound(packet: EncodedPacket, rawTime: number, a: A) {
+    if (this.useNativeStorage && packet.data.buffer.byteLength > packet.byteLength)
+      packet = packet.clone({ data: packet.data.slice() })
     if (this.shift === undefined) {
       if (this.pending.length >= 600) this.pendingBytes -= this.pending.shift()!.packet.byteLength
       this.pending.push({ packet, t: rawTime, a })
@@ -911,7 +967,7 @@ export class Ring {
     }
   }
   private buildAvc3Plan(plan: ReturnType<Ring['selectExportRuns']>) {
-    const entries: { packet: EncodedPacket; outT: number; dur: number; ps?: Uint8Array }[] = []
+    const entries: { packet: VideoPacket; outT: number; dur: number; ps?: Uint8Array }[] = []
     for (const r of plan.runs) {
       if (r.v.codec !== 'avc' || r.frames[0]?.packet.type !== 'key') return null
       // Never carry decoder settings across a switch. Native avc3 may put
@@ -1012,7 +1068,7 @@ export class Ring {
   // raw Ring audio packets.
   private async muxLossless(
     v: V,
-    entries: { packet: EncodedPacket; outT: number; dur: number; ps?: Uint8Array }[],
+    entries: { packet: VideoPacket; outT: number; dur: number; ps?: Uint8Array }[],
     rawAudio: ReturnType<Ring['selectExportRuns']>['audio'],
     firstA: A | undefined,
     totalDuration: number,
@@ -1024,7 +1080,7 @@ export class Ring {
     const checkCancel = () => {
       if (signal?.aborted || isCanceled?.()) throw Error('Save canceled.')
     }
-    const stampVideo = (e: { packet: EncodedPacket; outT: number; dur: number; ps?: Uint8Array }) => {
+    const stampVideo = (e: { packet: VideoPacket; outT: number; dur: number; ps?: Uint8Array }) => {
       const data = e.ps ? prependParameterSets(e.ps, e.packet.data) : undefined
       return e.packet.clone({
         timestamp: e.outT,

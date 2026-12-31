@@ -150,6 +150,17 @@ function fakeBridge(reencode = true) {
 const req = { mode: 'all', from: 0, to: 5, fastMode: false, alignStart: true }
 const run = (bridge, signal, deliver = async () => 1) => runExportJob(bridge, req, deliver, () => {}, signal)
 
+test('Save All records an allocation failure before the first pass without keeping raw errors', async () => {
+  const bridge = fakeBridge()
+  bridge.prepareExport = async () => { throw Error('Array buffer allocation failed · private detail') }
+  await assert.rejects(run(bridge, new AbortController().signal), /allocation failed/)
+  const report = reports()[0]
+  assert.equal(report.outcome, 'Failed')
+  assert.equal(report.attempts, 0)
+  assert.equal(report.reason, 'Memory allocation failed during preparation')
+  assert(!JSON.stringify(report).includes('private detail'))
+})
+
 test('a queued conversion releases its snapshot on cancel and a copy bypasses it', async () => {
   const first = fakeBridge(),
     second = fakeBridge(),

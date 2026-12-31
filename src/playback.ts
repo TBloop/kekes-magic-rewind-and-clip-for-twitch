@@ -216,7 +216,6 @@ export class Playback {
   }
   private async append(c: Session, data: Result) {
     const signal = c.stop.signal
-    const bytes = await data.blob.arrayBuffer()
     signal.throwIfAborted()
     if (!data.mime || !MediaSource.isTypeSupported(data.mime))
       throw Error('This playback format is not supported.')
@@ -230,8 +229,15 @@ export class Playback {
       await once(buffer, 'updateend', signal)
     }
     buffer.timestampOffset = data.start - c.base
-    buffer.appendBuffer(bytes)
-    await once(buffer, 'updateend', signal)
+    // MSE accepts partial fragments. Keep one timestamp offset across all
+    // slices and never allocate a second contiguous copy of the whole seek.
+    const step = 1024 * 1024
+    for (let pos = 0; pos < data.blob.size; pos += step) {
+      const bytes = await data.blob.slice(pos, pos + step).arrayBuffer()
+      signal.throwIfAborted()
+      buffer.appendBuffer(bytes)
+      await once(buffer, 'updateend', signal)
+    }
     c.end = data.end
   }
   get looping() {

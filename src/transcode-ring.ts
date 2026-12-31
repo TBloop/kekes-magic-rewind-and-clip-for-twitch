@@ -15,7 +15,7 @@ import { AudioStreamReader, mp4Output } from './mp4.ts'
 
 export type RingVideoRun = {
   v: { codec: VideoCodec; config: VideoDecoderConfig }
-  frames: { packet: EncodedPacket; t: number }[]
+  frames: { packet: Pick<EncodedPacket, 'type' | 'data' | 'duration' | 'byteLength'>; t: number }[]
   decodeStart: number
   start: number
   stop: number

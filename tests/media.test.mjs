@@ -23,6 +23,81 @@ async function inspect(result) {
     input.dispose()
   }
 }
+test('large-window storage keeps exact packet bytes and timing through replay and Save All', async () => {
+  const original = globalThis.EncodedVideoChunk
+  const ring = new Ring()
+  // Cross the threshold with a small fixture, without allocating a large buffer in CI.
+  Object.defineProperty(ring, 'storedBytes', { value: 256 * 1024 * 1024 })
+  const normal = new Ring()
+  for (const part of chunks) await push(normal, part)
+  let copies = 0
+  try {
+    globalThis.EncodedVideoChunk = class {
+      constructor({ data, type }) {
+        this.bytes = new Uint8Array(data)
+        this.byteLength = data.byteLength
+        this.type = type
+      }
+      copyTo(out) {
+        copies++
+        out.set(this.bytes)
+      }
+    }
+    for (const part of chunks) await push(ring, part)
+    assert.equal(copies, 0)
+    const originalFrame = normal.groups[3].video[1].packet
+    const frame = ring.groups[3].video[1].packet.clone()
+    assert.deepEqual(frame.data, originalFrame.data)
+    for (const key of ['timestamp', 'duration', 'sequenceNumber', 'type'])
+      assert.equal(frame[key], originalFrame[key])
+    assert.equal(copies, 1)
+    const audio = ring.sounds[0].packet
+    assert.equal(audio.data.buffer.byteLength, audio.byteLength)
+    await inspect(await ring.render(3, 14))
+    const end = ring.stats().end
+    const job = ring.prepareAudioExport(0, end, true, false, 'all', false)
+    await inspect({ blob: await job.finalize(null), start: 0, end })
+  } finally {
+    if (original === undefined) delete globalThis.EncodedVideoChunk
+    else globalThis.EncodedVideoChunk = original
+  }
+})
+
+test('replay and FFZ Save All preparation survive a refused large ArrayBuffer', async () => {
+  const ring = new Ring()
+  ring.seconds = 300
+  for (let i = 0; i < 6; i++) {
+    ring.cut(true)
+    for (const part of chunks) await push(ring, part)
+  }
+  const end = ring.stats().end
+  const original = globalThis.Uint8Array
+  const denied = []
+  try {
+    globalThis.Uint8Array = new Proxy(original, {
+      construct(target, args) {
+        if (typeof args[0] === 'number' && args[0] > 1024 * 1024) {
+          denied.push(args[0])
+          throw new RangeError('Array buffer allocation failed')
+        }
+        return Reflect.construct(target, args)
+      },
+    })
+    const play = await ring.render(4, 16, 10, 'play')
+    assert(play.blob.size > 1024 * 1024)
+    assert.equal(denied.length, 0)
+    const job = ring.prepareAudioExport(0, end, true, false, 'all', true)
+    const slices = await job.audioSlicesPromise
+    assert(slices.length)
+    const saved = await job.finalize(null)
+    assert(denied.includes(16 * 1024 * 1024))
+    globalThis.Uint8Array = original
+    await inspect({ blob: saved, start: 0, end })
+  } finally {
+    globalThis.Uint8Array = original
+  }
+})
+
 test('rolling window is time bounded, including unaligned and partial appends', async () => {
   const ring = new Ring()
   ring.seconds = 5

@@ -399,6 +399,18 @@ async function exercise() {
     await sleep(450)
     assert(Math.abs((await state()).position - paused.position) < 0.05, 'Paused playhead should not advance')
     console.log('Paused playhead stayed fixed')
+    const bounds = async () => [
+      await read('.grip.left', 'Number(el.getAttribute("aria-valuenow"))'),
+      await read('.grip.right', 'Number(el.getAttribute("aria-valuenow"))'),
+    ]
+    const [from, to] = await bounds()
+    for (const f of [0.68, 0.32]) {
+      await click('.selection', f)
+      await until((s) => s.replay && Math.abs(s.position - (from + (to - from) * f)) < 0.12)
+      assert.deepEqual(await bounds(), [from, to])
+      assert.equal(await read('#replay', 'el.paused'), true)
+    }
+    console.log('Clicks inside the purple range moved the paused cursor without moving the selection')
     return
   }
   const mark = await read('#point', 'el.textContent')

@@ -124,15 +124,29 @@ export class AudioStreamReader {
   }
 }
 
-const CHUNK_SIZE = 16 * 1024 * 1024
-
-// Zero-copy chunked Target for mediabunny:
-// Writes bytes synchronously straight into 16 MB Uint8Arrays and freezes filled
+// Writes bytes synchronously into fixed-size Uint8Arrays and freezes filled
 // chunks into Blobs (keeping chunk 0 mutable for MP4 mdat-size backpatching).
 // Bypasses StreamTarget's per-packet data.slice(), _flush() coalescing copy,
 // and WritableStream overhead (~2.3x faster lossless muxing, ~5 GB less GC
 // churn on 1-hour exports).
 class ChunkedBlobTarget extends Target {
+  private readonly chunkSize: number
+  constructor(fragmented: boolean, fastStart: boolean) {
+    super()
+    // Seeks and short previews should not reserve a full export block.
+    this.chunkSize = fragmented ? 256 * 1024 : fastStart ? 1024 * 1024 : 16 * 1024 * 1024
+    // Pick a smaller block before computing any offsets if the large writer
+    // cannot start. This covers both FFZ audio preparation and long saves.
+    for (;;) {
+      try {
+        this.chunks.set(0, new Uint8Array(this.chunkSize))
+        break
+      } catch (e) {
+        if (!(e instanceof RangeError) || this.chunkSize <= 256 * 1024) throw e
+        this.chunkSize /= 4
+      }
+    }
+  }
   private chunks = new Map<number, Uint8Array<ArrayBuffer> | Blob>()
   private patches = new Map<number, { offset: number; data: Uint8Array<ArrayBuffer> }[]>()
   private totalLength = 0
@@ -144,9 +158,9 @@ class ChunkedBlobTarget extends Target {
     let srcOffset = 0
     let dstPos = pos
     while (srcOffset < data.byteLength) {
-      const index = Math.floor(dstPos / CHUNK_SIZE)
-      const offsetInChunk = dstPos - index * CHUNK_SIZE
-      const take = Math.min(data.byteLength - srcOffset, CHUNK_SIZE - offsetInChunk)
+      const index = Math.floor(dstPos / this.chunkSize)
+      const offsetInChunk = dstPos - index * this.chunkSize
+      const take = Math.min(data.byteLength - srcOffset, this.chunkSize - offsetInChunk)
       const slice = data.subarray(srcOffset, srcOffset + take)
       const existing = this.chunks.get(index)
       if (existing instanceof Blob) {
@@ -154,9 +168,9 @@ class ChunkedBlobTarget extends Target {
         if (!list) this.patches.set(index, (list = []))
         list.push({ offset: offsetInChunk, data: slice.slice() })
       } else {
-        const buf = existing ?? new Uint8Array(CHUNK_SIZE)
+        const buf = existing ?? new Uint8Array(this.chunkSize)
         buf.set(slice, offsetInChunk)
-        const filled = offsetInChunk + take === CHUNK_SIZE
+        const filled = offsetInChunk + take === this.chunkSize
         // Keep chunk 0 mutable in RAM for instant MP4 header / mdat-size backpatching.
         this.chunks.set(index, index > 0 && filled ? new Blob([buf]) : buf)
       }
@@ -170,7 +184,7 @@ class ChunkedBlobTarget extends Target {
     if (!this.patches.size) return
     for (const [index, list] of this.patches) {
       const existing = this.chunks.get(index)
-      const buf = new Uint8Array(CHUNK_SIZE)
+      const buf = new Uint8Array(this.chunkSize)
       if (existing instanceof Blob) buf.set(new Uint8Array(await existing.arrayBuffer()))
       else if (existing instanceof Uint8Array) buf.set(existing)
       for (const p of list) buf.set(p.data, p.offset)
@@ -185,10 +199,10 @@ class ChunkedBlobTarget extends Target {
 
   async _finalize() {
     await this.applyPatches()
-    const count = Math.ceil(this.totalLength / CHUNK_SIZE)
+    const count = Math.ceil(this.totalLength / this.chunkSize)
     const parts: BlobPart[] = []
     for (let i = 0; i < count; i++) {
-      const len = i === count - 1 ? this.totalLength - i * CHUNK_SIZE : CHUNK_SIZE
+      const len = i === count - 1 ? this.totalLength - i * this.chunkSize : this.chunkSize
       const chunk = this.chunks.get(i)
       if (!chunk) {
         parts.push(new Uint8Array(len))
@@ -210,7 +224,7 @@ class ChunkedBlobTarget extends Target {
 }
 
 export function mp4Output(fragmented = false, fastStart = true) {
-  const target = new ChunkedBlobTarget()
+  const target = new ChunkedBlobTarget(fragmented, fastStart)
   const format = new Mp4OutputFormat({
     fastStart: fragmented ? 'fragmented' : fastStart ? 'in-memory' : false,
   })

@@ -1,6 +1,6 @@
 # Start here · keke's Magic Rewind and Clip for Twitch
 
-**Current documented source** is 0.7.0. Check `git status --short --branch`, `git log -5 --oneline` and [the manifest](public/manifest.json) for newer work. A built ZIP, a loaded unpacked directory and a store release can all have different versions.
+**Current documented source** is 0.7.1. Check `git status --short --branch`, `git log -5 --oneline` and [the manifest](public/manifest.json) for newer work. A built ZIP, a loaded unpacked directory and a store release can all have different versions.
 
 Read the latest entry in the [change history](docs/history.md). Follow [the project instructions](AGENTS.md) when making changes. The owner wants the reasons for unusual behavior to survive changes of AI model.
 
@@ -56,6 +56,10 @@ The archive preserves historical claims. The original handoff described **uncomm
 - [The packaged export test](tests/export.mjs) exercises the actual save shortcut, mixed audio and video, filename, duplicate routing and cancellation while the browser is assigning an ID. Use a disposable profile. Never delete an already completed download to simulate cancellation.
 
 ## Verification and open risks
+
+If dragging still works but clicks fail, check the toast, rewind shortcut on both tabs, installed version and recent save details before refreshing. An allocation failure can affect multiple players through the shared background page. Zero passes localizes an early failure but cannot identify its cause on old builds. Reloading the extension and then refreshing Twitch clears all buffers. Ask first. See [0.7.1 investigation](docs/history.md#071--clip-cursor-and-save-all-memory-failures).
+
+Above 256 MiB per player, [the ring](src/media.ts) stores eligible new compressed video in WebCodecs chunks where available. This shifts storage away from JavaScript buffers. It does not limit history or total RAM. Test both ordinary and large windows. [The editor boundary check](tests/editor.mjs) clicks inside a paused selection in both directions.
 
 For [store releases](.github/workflows/release.yml), use the per-store switches. Check the commit and the individual [publisher](scripts/publish.mjs) results before retrying. A queued run uses its original commit. An Edge publish request can fail asynchronously after the initial HTTP 202. When a result is uncertain, check the store dashboard before resubmitting. Never assume all three failed because one store failed. Run `node --test tests/release.test.mjs` to exercise the publisher without sending store requests.
 

@@ -581,6 +581,10 @@ type Drag = {
 let drag: Drag | undefined
 
 function notice(title: string, detail = '', downloadId?: number, force = false, ttl = 6000) {
+  if (/array ?buffer allocation failed/i.test(title)) {
+    title = 'The browser couldn’t allocate memory for video.'
+    detail = 'Retry with less buffered video. Reloading the extension clears rewind history in every tab.'
+  }
   const saved = downloadId !== undefined
   if (!force && !capture.p.notify && saved) return
   toast.hidden = false
